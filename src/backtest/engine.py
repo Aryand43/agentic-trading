@@ -69,17 +69,22 @@ def run_signal_backtest(
     stop_loss_pct: Optional[float] = None,
     side_mode: Optional[str] = None,
     slippage_bps: Optional[float] = None,
+    strategy: Any = None,
+    evaluation_start: Optional[str] = None,
+    horizon_rules: Optional[dict[str, Any]] = None,
+    per_ticker_warmup: Optional[bool] = None,
 ) -> BacktestResult:
-    """Backtest a signal function over a multi-ticker Close panel.
+    """Backtest one signal (or registered ``Strategy``) over a multi-ticker Close panel.
 
     Signals at T use prices through T only. Entries fill at T+1 open when
-    ``open_px`` is provided, otherwise at T+1 close (never fabricated).
+    ``open_px`` is provided, otherwise at T+1 close (never fabricated). With
+    neither ``signal_fn`` nor ``strategy``, the horizon's registered default
+    strategy is used, so trades carry its provenance.
     """
     if prices is None or prices.empty:
         raise ValueError("prices panel is empty")
 
     prices = prices.sort_index().astype(float)
-    signal_fn = signal_fn or _default_signal_fn(horizon)
     overrides: dict[str, Any] = {
         "horizons": [horizon],
         "initial_capital": (
@@ -99,11 +104,16 @@ def run_signal_backtest(
         overrides["side_mode"] = side_mode
     if slippage_bps is not None:
         overrides["slippage_bps"] = slippage_bps
+    if horizon_rules is not None:
+        overrides["horizon_rules"] = horizon_rules
+    if per_ticker_warmup is not None:
+        overrides["per_ticker_warmup"] = per_ticker_warmup
 
-    rules = trading_rules or default_trading_rules(**overrides)
-    if trading_rules is not None:
-        rules = trading_rules.model_copy(
-            update={
+    if trading_rules is None:
+        rules = default_trading_rules(**overrides)
+    else:
+        rules = trading_rules.with_overrides(
+            **{
                 k: v
                 for k, v in overrides.items()
                 if k
@@ -123,6 +133,7 @@ def run_signal_backtest(
         prices,
         rules=rules,
         signal_fn=signal_fn,
+        strategy=strategy,
         horizon=horizon,
         open_px=open_px,
         high=high,
@@ -131,5 +142,6 @@ def run_signal_backtest(
         run_id=run_id,
         label=label or horizon,
         write_artifacts=write_artifacts,
+        evaluation_start=evaluation_start,
     )
     return result_from_execution(ex, prices, label=label or horizon)

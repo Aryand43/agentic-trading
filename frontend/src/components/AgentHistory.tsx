@@ -1,24 +1,21 @@
+import { useState } from 'react'
+import { humanize, num, pct, signedPct } from '../lib/format'
+import { TONE } from '../lib/palette'
 import type { AgentResult, ResearchWindows } from '../types/pipeline'
+import { Callout, SegmentedControl } from './ui'
 
-function fmtSharpe(x: number | null | undefined): string {
-  if (x == null || Number.isNaN(x)) return '—'
-  return x.toFixed(3)
-}
-
-function fmtUtil(x: number | null | undefined): string {
-  if (x == null || Number.isNaN(x)) return '—'
-  return x.toFixed(3)
-}
+type Split = 'train' | 'val' | 'test'
 
 function WindowsStrip({ windows }: { windows?: ResearchWindows | null }) {
   if (!windows?.train) return null
-  const cell = (label: string, w: { start?: string | null; end?: string | null } | null | undefined) =>
+  const cell = (label: string, w: { start?: string | null; end?: string | null; n_days?: number | null } | null | undefined) =>
     w?.start && w?.end ? (
       <span>
         <span className="text-muted">{label} </span>
         <span className="text-ink">
           {w.start}→{w.end}
         </span>
+        {w.n_days ? <span className="text-muted"> ({w.n_days}d)</span> : null}
       </span>
     ) : null
   return (
@@ -32,7 +29,14 @@ function WindowsStrip({ windows }: { windows?: ResearchWindows | null }) {
   )
 }
 
+/** Ranked hypotheses from one discovery run.
+ *
+ *  Each iteration carries train / val / test blocks per portfolio; only `test`
+ *  was ever shown, which hid the overfitting the val split exists to expose.
+ */
 export function AgentHistory({ data }: { data: AgentResult }) {
+  const [split, setSplit] = useState<Split>('test')
+
   const ranked = data.leaderboard?.length
     ? data.leaderboard
     : [...data.iterations]
@@ -47,57 +51,80 @@ export function AgentHistory({ data }: { data: AgentResult }) {
         }))
         .sort((a, b) => (b.test_utility ?? -999) - (a.test_utility ?? -999))
 
-  const curve = data.utility_curve || []
+  const curve = data.utility_curve ?? []
+  const maxUtility = Math.max(0.001, ...curve.map((p) => p.utility ?? 0))
+  const testDays = data.research_windows?.test?.n_days ?? null
 
   return (
     <div className="space-y-5">
-      <div className="space-y-1">
+      <div className="space-y-1.5">
         <p className="font-mono text-xs text-muted">
-          {data.horizon}
+          <span className="text-ink">{data.horizon}</span>
+          <span className="mx-2 text-line">·</span>
+          {data.iterations.length} strategies
+          {data.n_seeded ? ` (${data.n_seeded} seeded)` : ''}
           <span className="mx-2 text-line">·</span>
           best #{data.best_iteration}
           <span className="mx-2 text-line">·</span>
-          test Sharpe {fmtSharpe(data.best_test_sharpe)}
+          test Sharpe <span className="text-ink">{num(data.best_test_sharpe, 3)}</span>
           <span className="mx-2 text-line">·</span>
-          util {fmtUtil(data.best_test_utility)}
+          utility <span className="text-ink">{num(data.best_test_utility, 3)}</span>
         </p>
         <WindowsStrip windows={data.research_windows} />
+        {data.run_dir ? (
+          <p className="truncate font-mono text-[11px] text-muted" title={data.run_dir}>
+            <span className="text-muted">Artifacts </span>
+            {data.run_dir}
+          </p>
+        ) : null}
       </div>
 
-      {ranked.length > 0 ? (
+      {testDays != null && testDays < 60 ? (
+        <Callout tone="warn" title={`Ranking is decided on ${testDays} test days`}>
+          That is a short out-of-sample window — a Sharpe from it carries wide error bars. Treat the
+          leaderboard as a shortlist, not a verdict.
+        </Callout>
+      ) : null}
+
+      {ranked.length ? (
         <div>
           <h3 className="mb-2 text-[11px] font-medium uppercase tracking-wide text-muted">
-            Leaderboard
+            Leaderboard — ranked by out-of-sample utility
           </h3>
           <div className="overflow-x-auto">
-            <table className="w-full text-left text-sm">
+            <table className="w-full min-w-[520px] text-left text-sm">
               <thead>
                 <tr className="border-b border-line text-[11px] uppercase tracking-wide text-muted">
-                  <th className="pb-2 pr-3 font-medium">#</th>
-                  <th className="pb-2 pr-3 font-medium">Name</th>
-                  <th className="pb-2 pr-3 font-medium">Utility</th>
-                  <th className="pb-2 pr-3 font-medium">Sharpe</th>
-                  <th className="pb-2 font-medium">Hit</th>
+                  <th scope="col" className="pb-2 pr-3 font-medium">#</th>
+                  <th scope="col" className="pb-2 pr-3 font-medium">Strategy</th>
+                  <th scope="col" className="pb-2 pr-3 font-medium">Template</th>
+                  <th scope="col" className="pb-2 pr-3 text-right font-medium">Utility</th>
+                  <th scope="col" className="pb-2 pr-3 text-right font-medium">Sharpe</th>
+                  <th scope="col" className="pb-2 text-right font-medium">Hit</th>
                 </tr>
               </thead>
-              <tbody className="font-mono text-[12px]">
+              <tbody className="font-mono text-[12px] tabular-nums">
                 {ranked.map((r) => (
                   <tr
                     key={`${r.iteration}-${r.code_hash}`}
                     className={[
                       'border-b border-line/70 last:border-0',
-                      r.iteration === data.best_iteration ? 'bg-teal-soft/10' : '',
+                      r.iteration === data.best_iteration ? 'bg-teal-soft/20' : '',
                     ].join(' ')}
                   >
                     <td className="py-2 pr-3">{r.iteration}</td>
                     <td className="py-2 pr-3 font-sans text-ink">
                       {r.name || r.template}
+                      {r.iteration === data.best_iteration ? (
+                        <span className="ml-2 rounded bg-teal-soft/60 px-1 py-0.5 text-[10px] font-medium text-teal">
+                          best
+                        </span>
+                      ) : null}
                     </td>
-                    <td className="py-2 pr-3">{fmtUtil(r.test_utility)}</td>
-                    <td className="py-2 pr-3">{fmtSharpe(r.test_sharpe)}</td>
-                    <td className="py-2">
-                      {r.test_hit != null ? `${(r.test_hit * 100).toFixed(1)}%` : '—'}
-                    </td>
+                    <td className="py-2 pr-3 text-muted">{humanize(r.template)}</td>
+                    <td className="py-2 pr-3 text-right">{num(r.test_utility, 3)}</td>
+                    <td className="py-2 pr-3 text-right">{num(r.test_sharpe, 3)}</td>
+                    <td className="py-2 text-right">{pct(r.test_hit)}</td>
                   </tr>
                 ))}
               </tbody>
@@ -109,98 +136,154 @@ export function AgentHistory({ data }: { data: AgentResult }) {
       {curve.length > 1 ? (
         <div>
           <h3 className="mb-2 text-[11px] font-medium uppercase tracking-wide text-muted">
-            Utility curve
+            Utility by iteration
           </h3>
-          <div className="flex h-16 items-end gap-1">
-            {curve.map((p) => {
-              const h = Math.max(8, Math.min(64, (p.utility || 0) * 64))
-              return (
+          <div className="flex h-20 items-end gap-1.5">
+            {curve.map((p) => (
+              <div key={p.iteration} className="flex flex-1 flex-col items-center gap-1">
                 <div
-                  key={p.iteration}
-                  title={`#${p.iteration} util=${p.utility?.toFixed(3)}`}
-                  className="flex-1 rounded-t bg-teal/70"
-                  style={{ height: h }}
+                  title={`#${p.iteration} ${p.name ?? ''} — utility ${num(p.utility, 3)}`}
+                  className="w-full rounded-t transition"
+                  style={{
+                    height: Math.max(4, ((p.utility ?? 0) / maxUtility) * 64),
+                    background:
+                      p.iteration === data.best_iteration ? TONE.up : 'rgba(15,118,110,0.35)',
+                  }}
                 />
-              )
-            })}
+                <span className="font-mono text-[9px] text-muted">{p.iteration}</span>
+              </div>
+            ))}
           </div>
         </div>
       ) : null}
 
-      <ol className="space-y-3">
-        {data.iterations.map((it) => {
-          const best = it.iteration === data.best_iteration
-          return (
-            <li
-              key={it.iteration}
-              className={[
-                'rounded-lg border px-4 py-3',
-                best ? 'border-teal/40 bg-teal-soft/10' : 'border-line bg-white/50',
-              ].join(' ')}
-            >
-              <div className="flex flex-wrap items-baseline justify-between gap-2">
-                <p className="text-sm font-semibold text-ink">
-                  #{it.iteration}
-                  {best ? <span className="ml-2 text-xs font-medium text-teal">best</span> : null}
-                  <span className="ml-2 font-normal text-muted">
-                    {it.name || it.template}
-                  </span>
-                </p>
-                <p className="font-mono text-[11px] text-muted">
-                  tr {fmtSharpe(it.train_sharpe)}
-                  {it.val_sharpe != null ? ` · va ${fmtSharpe(it.val_sharpe)}` : ''}
-                  {' · '}te {fmtSharpe(it.test_sharpe)}
-                  {it.utility != null ? ` · util ${fmtUtil(it.utility)}` : ''}
-                </p>
-              </div>
-              <p className="mt-2 text-sm leading-snug text-ink/85">{it.hypothesis}</p>
-              {it.insights ? (
-                <p className="mt-2 text-xs leading-relaxed text-muted">{it.insights}</p>
-              ) : null}
+      <div>
+        <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
+          <h3 className="text-[11px] font-medium uppercase tracking-wide text-muted">
+            Hypotheses
+          </h3>
+          <SegmentedControl
+            size="sm"
+            ariaLabel="Portfolio split"
+            value={split}
+            onChange={setSplit}
+            options={[
+              { id: 'train', label: 'Train', hint: 'In-sample fit — high numbers here mean little.' },
+              { id: 'val', label: 'Val', hint: 'Selection window. Gaps against train show overfitting.' },
+              { id: 'test', label: 'Test', hint: 'Held-out window the ranking is decided on.' },
+            ]}
+          />
+        </div>
 
-              {it.portfolios && Object.keys(it.portfolios).length > 0 ? (
-                <div className="mt-3 overflow-x-auto">
-                  <table className="w-full text-left font-mono text-[11px]">
-                    <thead>
-                      <tr className="text-muted">
-                        <th className="pb-1 pr-2 font-medium">Book</th>
-                        <th className="pb-1 pr-2 font-medium">Test hit</th>
-                        <th className="pb-1 pr-2 font-medium">ARR</th>
-                        <th className="pb-1 font-medium">Util</th>
-                      </tr>
-                    </thead>
-                    <tbody>
-                      {Object.entries(it.portfolios).map(([pname, block]) => {
-                        const b = block as { test?: Record<string, number>; n_stocks?: number }
-                        const t = b.test || {}
-                        return (
-                          <tr key={pname} className="border-t border-line/50">
-                            <td className="py-1 pr-2 font-sans">
-                              {pname}
-                              {b.n_stocks != null ? ` (${b.n_stocks})` : ''}
-                            </td>
-                            <td className="py-1 pr-2">
-                              {t.signal_hit_rate != null
-                                ? `${(t.signal_hit_rate * 100).toFixed(1)}%`
-                                : '—'}
-                            </td>
-                            <td className="py-1 pr-2">
-                              {t.annualized_return != null
-                                ? `${(t.annualized_return * 100).toFixed(1)}%`
-                                : '—'}
-                            </td>
-                            <td className="py-1">{fmtUtil(t.utility)}</td>
-                          </tr>
-                        )
-                      })}
-                    </tbody>
-                  </table>
+        <ol className="space-y-3">
+          {data.iterations.map((it) => {
+            const best = it.iteration === data.best_iteration
+            const params = Object.entries(it.params ?? {})
+            const books = Object.entries(it.portfolios ?? {})
+            return (
+              <li
+                key={`${it.iteration}-${it.code_hash}`}
+                className={[
+                  'rounded-lg border px-4 py-3',
+                  best ? 'border-teal/40 bg-teal-soft/10' : 'border-line bg-white/60',
+                ].join(' ')}
+              >
+                <div className="flex flex-wrap items-baseline justify-between gap-2">
+                  <p className="text-sm font-semibold text-ink">
+                    #{it.iteration}
+                    {best ? <span className="ml-2 text-xs font-medium text-teal">best</span> : null}
+                    <span className="ml-2 font-normal text-muted">{it.name || it.template}</span>
+                    {it.source ? (
+                      <span className="ml-2 rounded bg-mist px-1.5 py-0.5 font-mono text-[10px] font-normal text-muted">
+                        {it.source}
+                      </span>
+                    ) : null}
+                  </p>
+                  <p className="font-mono text-[11px] tabular-nums text-muted">
+                    train {num(it.train_sharpe, 2)}
+                    {it.val_sharpe != null ? ` · val ${num(it.val_sharpe, 2)}` : ''}
+                    {` · test ${num(it.test_sharpe, 2)}`}
+                    {it.utility != null ? ` · util ${num(it.utility, 3)}` : ''}
+                  </p>
                 </div>
-              ) : null}
-            </li>
-          )
-        })}
-      </ol>
+
+                <p className="mt-2 text-sm leading-snug text-ink/85">{it.hypothesis}</p>
+
+                {params.length ? (
+                  <div className="mt-2 flex flex-wrap gap-1.5">
+                    {params.map(([key, value]) => (
+                      <span
+                        key={key}
+                        className="rounded bg-mist px-1.5 py-0.5 font-mono text-[10px] text-muted"
+                      >
+                        {key}={num(value, 3)}
+                      </span>
+                    ))}
+                  </div>
+                ) : null}
+
+                {it.insights ? (
+                  <p className="mt-2 text-xs leading-relaxed text-muted">{it.insights}</p>
+                ) : null}
+
+                {books.length ? (
+                  <details className="mt-3">
+                    <summary className="cursor-pointer text-[11px] font-medium text-muted hover:text-ink">
+                      {books.length} portfolio {books.length === 1 ? 'variant' : 'variants'} ·{' '}
+                      {split} split
+                    </summary>
+                    <div className="mt-2 overflow-x-auto">
+                      <table className="w-full min-w-[380px] text-left font-mono text-[11px] tabular-nums">
+                        <thead>
+                          <tr className="text-muted">
+                            <th scope="col" className="pb-1 pr-3 font-medium">Book</th>
+                            <th scope="col" className="pb-1 pr-3 text-right font-medium">Hit</th>
+                            <th scope="col" className="pb-1 pr-3 text-right font-medium">ARR</th>
+                            <th scope="col" className="pb-1 pr-3 text-right font-medium">Sharpe</th>
+                            <th scope="col" className="pb-1 text-right font-medium">Util</th>
+                          </tr>
+                        </thead>
+                        <tbody>
+                          {books.map(([bookName, block]) => {
+                            const b = block as Record<string, unknown>
+                            const stats = (b[split] ?? {}) as Record<string, number>
+                            const nStocks = b.n_stocks as number | undefined
+                            return (
+                              <tr key={bookName} className="border-t border-line/50">
+                                <td className="py-1 pr-3 font-sans text-ink">
+                                  {bookName}
+                                  {nStocks != null ? (
+                                    <span className="text-muted"> ({nStocks})</span>
+                                  ) : null}
+                                </td>
+                                <td className="py-1 pr-3 text-right">
+                                  {pct(stats.signal_hit_rate)}
+                                </td>
+                                <td className="py-1 pr-3 text-right">
+                                  {signedPct(stats.annualized_return)}
+                                </td>
+                                <td className="py-1 pr-3 text-right">{num(stats.sharpe)}</td>
+                                <td className="py-1 text-right">{num(stats.utility, 3)}</td>
+                              </tr>
+                            )
+                          })}
+                        </tbody>
+                      </table>
+                    </div>
+                  </details>
+                ) : null}
+              </li>
+            )
+          })}
+        </ol>
+      </div>
+
+      {data.catalog_path ? (
+        <p className="truncate font-mono text-[11px] text-muted" title={data.catalog_path}>
+          <span className="text-muted">Catalog </span>
+          {data.catalog_path}
+        </p>
+      ) : null}
     </div>
   )
 }

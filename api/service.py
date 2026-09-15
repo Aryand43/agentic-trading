@@ -4,7 +4,9 @@ from __future__ import annotations
 
 import json
 import logging
+import math
 import os
+from datetime import date, timedelta
 from pathlib import Path
 
 from src.agents.horizon_agent import run_horizon_agent
@@ -14,8 +16,27 @@ from src.backtest.metrics import compute_metrics, metrics_to_jsonable, strategy_
 from src.backtest.portfolio_sim import run_portfolio_backtest
 from src.backtest.report import build_report
 from src.backtest.splits import split_train_val_test
-from src.backtest.trades import TradeRecord, load_run_manifest, load_run_trades, write_run_artifacts
-from src.config import HORIZONS, REPORTS_DIR, RESEARCH, TRADING
+from src.backtest.trades import (
+    EXIT_REASON_INFO,
+    SIGNAL_STATUS_INFO,
+    TradeRecord,
+    load_run_manifest,
+    load_run_trades,
+    write_run_artifacts,
+)
+from src.backtest.trading_rules import TIMING_NOTES, SideMode, default_trading_rules
+from src.data.coverage import CoverageStatus, NoMarketDataError, ProviderError, assess_coverage
+from src.logging_utils import log_event
+from src.signals.base import list_strategies
+from src.config import (
+    HORIZONS,
+    MIN_SAMPLE_TRADING_DAYS,
+    NASDAQ_UNIVERSE,
+    REPORTS_DIR,
+    RESEARCH,
+    TRADING,
+    TRADING_DAYS_PER_YEAR,
+)
 from src.portfolio.construction import combine_horizon_signals, construct_portfolio
 from src.risk.engine.data_loader import fetch_benchmark, fetch_research_ohlc, fetch_research_prices
 from src.risk.evaluation import evaluate_risk_methods
@@ -27,10 +48,15 @@ from api.schemas import (
     AgentRequest,
     AgentResponse,
     AuditResponse,
+    BacktestDiagnostics,
     BacktestRequest,
     BacktestResponse,
     EquityPoint,
+    FieldSpec,
+    HorizonDefault,
+    LabelInfo,
     LeaderboardRow,
+    MetaResponse,
     MetricsBlock,
     PositionPoint,
     ResearchWindows,
@@ -40,6 +66,8 @@ from api.schemas import (
     RunResponse,
     SignalEventRow,
     SplitWindow,
+    StrategyMeta,
+    TickerCoverageRow,
     TradeAuditRow,
     TradesResponse,
     WindowInfo,
@@ -47,9 +75,14 @@ from api.schemas import (
 
 logger = logging.getLogger(__name__)
 
+API_VERSION = "0.5.0"
+
 TRADE_CAP = 500
 SIGNAL_CAP = 500
 POSITION_CAP = 800
+
+
+ANNUALIZATION = math.sqrt(TRADING_DAYS_PER_YEAR)
 
 
 def run_pipeline(request: RunRequest) -> RunResponse:
@@ -57,7 +90,10 @@ def run_pipeline(request: RunRequest) -> RunResponse:
 
     kwargs: dict = {"tickers": tickers}
     if request.target_volatility is not None:
-        kwargs["target_volatility"] = request.target_volatility
+        # The request is annualized (same units as BacktestRequest); the live
+        # pipeline compares against a per-bar portfolio vol. Convert, or the
+        # book silently runs at the leverage cap.
+        kwargs["target_volatility"] = request.target_volatility / ANNUALIZATION
 
     signals, volatilities, port_vol, target_vol = load_pipeline_data(**kwargs)
 
@@ -75,6 +111,12 @@ def run_pipeline(request: RunRequest) -> RunResponse:
         target_volatility=target_vol,
     )
 
+    gross = sum(abs(w) for w in weights.values())
+    net = sum(weights.values())
+    # construct_portfolio caps the vol scale-up at max_leverage=2.0; when it
+    # binds, `gross_exposure` no longer describes the book and the UI must say so.
+    scale = (target_vol / port_vol) if port_vol > 0 else 1.0
+
     return RunResponse(
         tickers=list(signals.keys()),
         horizons=list(HORIZONS),
@@ -84,6 +126,16 @@ def run_pipeline(request: RunRequest) -> RunResponse:
         portfolio_volatility=port_vol,
         target_volatility=target_vol,
         weights=weights,
+        portfolio_volatility_annualized=port_vol * ANNUALIZATION,
+        target_volatility_annualized=target_vol * ANNUALIZATION,
+        volatility_basis=(
+            "Per-ticker volatilities are the sizing inputs from the risk engine "
+            "(1d horizon, sqrt-minutes scaling) and are on a different scale "
+            "from the portfolio and target figures — do not compare them directly."
+        ),
+        gross_exposure=gross,
+        net_exposure=net,
+        leverage_capped=bool(port_vol > 0 and scale > 2.0),
     )
 
 
@@ -136,15 +188,34 @@ def _equity_points(equity, series: str) -> list[EquityPoint]:
     return points
 
 
-def _window_from_prices(prices, period_used: str | None) -> WindowInfo:
-    start = prices.index.min()
-    end = prices.index.max()
-    return WindowInfo(
-        start=start.strftime("%Y-%m-%d") if hasattr(start, "strftime") else str(start)[:10],
-        end=end.strftime("%Y-%m-%d") if hasattr(end, "strftime") else str(end)[:10],
-        n_days=int(len(prices)),
+def _fmt_date(value) -> str:
+    return value.strftime("%Y-%m-%d") if hasattr(value, "strftime") else str(value)[:10]
+
+
+def _window_from_prices(
+    prices, period_used: str | None, warmup_days: int | None = None
+) -> WindowInfo:
+    """Window actually covered, plus the slice of it the book could trade.
+
+    Signals need `warmup_days` of history first. A window shorter than warmup
+    produces a backtest that holds nothing for almost all of it, so the caller
+    gets the effective span back rather than having to infer it.
+    """
+    n = int(len(prices))
+    info = WindowInfo(
+        start=_fmt_date(prices.index.min()),
+        end=_fmt_date(prices.index.max()),
+        n_days=n,
         period_used=period_used,
+        warmup_days=int(warmup_days) if warmup_days is not None else None,
     )
+    if warmup_days is not None:
+        effective = max(0, n - int(warmup_days))
+        info.n_effective_days = effective
+        info.effective_start = (
+            _fmt_date(prices.index[int(warmup_days)]) if effective > 0 else None
+        )
+    return info
 
 
 def _fetch_prices(
@@ -169,47 +240,148 @@ def _trade_row(trade: TradeRecord | dict) -> TradeAuditRow:
 
 
 def _signal_row(event) -> SignalEventRow:
-    payload = event.model_dump() if hasattr(event, "model_dump") else dict(event)
-    if "signal_side" in payload and hasattr(payload["signal_side"], "value"):
-        payload["signal_side"] = payload["signal_side"].value
+    if hasattr(event, "to_audit_dict"):
+        payload = event.to_audit_dict()
+    elif hasattr(event, "model_dump"):
+        payload = event.model_dump(mode="json")
+    else:
+        payload = dict(event)
     return SignalEventRow.model_validate(payload)
 
 
-def _position_history(weights: object, cap: int = POSITION_CAP) -> list[PositionPoint]:
+def _warmup_fetch_start(start_date: str, warmup_bars: int) -> str:
+    """Calendar date early enough to hold ``warmup_bars`` trading days before start_date.
+
+    252 trading days ≈ 365 calendar days; the extra fortnight absorbs holidays.
+    """
+    days = int(math.ceil(warmup_bars * 365 / 252)) + 14
+    return (date.fromisoformat(start_date) - timedelta(days=days)).isoformat()
+
+
+def _slice_from(frame, start: str | None):
+    if frame is None or start is None:
+        return frame
+    return frame.loc[frame.index >= start]
+
+
+def _backtest_window(prices, eval_prices, meta: dict, period_used: str | None, prefetched: bool) -> WindowInfo:
+    warmup = meta.get("warmup")
+    signal_start = meta.get("signal_start")
+    effective = int((eval_prices.index >= signal_start).sum()) if signal_start else None
+    return WindowInfo(
+        start=_fmt_date(eval_prices.index.min()),
+        end=_fmt_date(eval_prices.index.max()),
+        n_days=int(len(eval_prices)),
+        period_used=period_used,
+        warmup_days=int(warmup) if warmup is not None else None,
+        effective_start=signal_start if effective else None,
+        n_effective_days=effective,
+        history_start=_fmt_date(prices.index.min()),
+        warmup_prefetched=prefetched,
+    )
+
+
+def _position_history(
+    weights: object, cap: int = POSITION_CAP
+) -> tuple[list[PositionPoint], bool]:
+    """Exposure per ticker over time, thinned by *date* so the series still
+    spans the whole window.
+
+    Truncating the flat point list instead (the previous behaviour) returned a
+    slice out of the middle of the backtest, which charts as a book that opens
+    and closes positions it never had.
+    """
     if weights is None or getattr(weights, "empty", True):
-        return []
+        return [], False
+
+    n_dates = len(weights.index)
+    n_cols = max(1, len(weights.columns))
+    stride = max(1, math.ceil(n_dates / max(1, cap // n_cols)))
+
     points: list[PositionPoint] = []
-    for dt, row in weights.iterrows():
+    for i, (dt, row) in enumerate(weights.iterrows()):
+        if i % stride and i != n_dates - 1:
+            continue
         date = dt.strftime("%Y-%m-%d") if hasattr(dt, "strftime") else str(dt)[:10]
         for ticker, val in row.items():
             w = float(val or 0.0)
             if abs(w) < 1e-8:
                 continue
             points.append(PositionPoint(date=date, ticker=str(ticker), weight=w))
-            if len(points) >= cap:
-                return points
-    return points
+    return points, stride > 1
+
+
+def _validate_backtest_request(request: BacktestRequest) -> None:
+    if request.side_mode is not None and request.side_mode not in {
+        m.value for m in SideMode
+    }:
+        raise ValueError(
+            f"Unknown side_mode {request.side_mode!r}. "
+            f"Choose from {sorted(m.value for m in SideMode)}."
+        )
+    unknown = [n for n in request.baselines if n not in BASELINE_SIGNAL_FNS]
+    if unknown:
+        raise ValueError(
+            f"Unknown baseline(s): {unknown}. Choose from {sorted(BASELINE_SIGNAL_FNS)}."
+        )
+    if request.include_baselines and not request.baselines:
+        raise ValueError("include_baselines is on but no baselines were selected.")
 
 
 def run_backtest(request: BacktestRequest) -> BacktestResponse:
+    _validate_backtest_request(request)
     tickers = request.tickers or list(RESEARCH["tickers"][:6])
+    horizons = list(request.horizons or HORIZONS)
+    warmup_bars = int(request.warmup_bars or RESEARCH["warmup_bars"])
+    use_dates = bool(request.start_date and request.end_date)
+    prefetch = bool(request.warmup_prefetch if request.warmup_prefetch is not None else use_dates)
+    fetch_start = (
+        _warmup_fetch_start(request.start_date, warmup_bars) if prefetch else request.start_date
+    )
+    evaluation_start = request.start_date if prefetch else None
+
     ohlc = fetch_research_ohlc(
         tickers,
         period=request.period,
-        start=request.start_date,
+        start=fetch_start,
         end=request.end_date,
     )
     prices = ohlc.get("Close")
-    period_used = None if request.start_date and request.end_date else request.period
+    period_used = None if use_dates else request.period
     if prices is None or prices.empty or len(prices) < 30:
         prices, period_used = _fetch_prices(
             tickers,
             period=request.period,
-            start_date=request.start_date,
+            start_date=fetch_start,
             end_date=request.end_date,
         )
         ohlc = {"Close": prices}
-    if prices.empty or len(prices) < 30:
+
+    coverage = assess_coverage(prices, tickers)
+    warnings = [row.message for row in coverage if row.status is not CoverageStatus.ok]
+    unusable = {row.ticker for row in coverage if not row.usable}
+    usable = [t for t in prices.columns if t not in unusable]
+    if not usable:
+        raise NoMarketDataError(
+            "None of the requested tickers has usable price data. "
+            + " ".join(row.message for row in coverage),
+            tickers=tickers,
+        )
+    if len(usable) != len(prices.columns):
+        prices = prices[usable]
+        ohlc = {field: frame.reindex(columns=usable) for field, frame in ohlc.items()}
+    if unusable:
+        log_event(
+            logger,
+            logging.WARNING,
+            "tickers_excluded_from_backtest",
+            kind="data_availability",
+            excluded=sorted(unusable),
+            kept=usable,
+        )
+
+    eval_prices = _slice_from(prices, evaluation_start)
+    if prices.empty or len(prices) < 30 or eval_prices is None or len(eval_prices) < 20:
         raise ValueError("Not enough price history in the selected window (need ~30+ days).")
 
     run_id = make_run_id("bt")
@@ -228,9 +400,28 @@ def run_backtest(request: BacktestRequest) -> BacktestResponse:
         side_mode=request.side_mode,
         cost_bps=request.cost_bps,
         slippage_bps=request.slippage_bps,
+        warmup=warmup_bars,
+        horizons=horizons,
+        horizon_rules=(
+            {h: p.model_dump(exclude_none=True) for h, p in request.horizon_params.items()}
+            if request.horizon_params is not None
+            else None
+        ),
+        strategy_assignments=(
+            {h: [s.model_dump() for s in sels] for h, sels in request.strategies.items()}
+            if request.strategies is not None
+            else None
+        ),
+        evaluation_start=evaluation_start,
         write_artifacts=True,
         run_id=run_id,
     )
+    meta = result.meta or {}
+    if int(meta.get("warmup") or warmup_bars) < warmup_bars:
+        warnings.append(
+            f"Warm-up of {warmup_bars} bars requested but only {len(prices)} bars were "
+            f"available; the engine used {meta.get('warmup')}. Treat early signals with caution."
+        )
     metrics = metrics_to_jsonable(
         compute_metrics(result.equity, result.returns, result.positions)
     )
@@ -239,15 +430,14 @@ def run_backtest(request: BacktestRequest) -> BacktestResponse:
     baseline_curves: dict[str, list[EquityPoint]] = {}
     baseline_results = {}
     if request.include_baselines:
-        names = [n for n in request.baselines if n in BASELINE_SIGNAL_FNS]
-        if not names:
-            names = ["buy_and_hold", "sma_cross"]
-        for name in names:
+        for name in request.baselines:
             try:
                 br = run_baseline(
                     prices,
                     name,
                     initial_capital=request.initial_capital,
+                    warmup=warmup_bars,
+                    evaluation_start=evaluation_start,
                     open_px=ohlc.get("Open"),
                     high=ohlc.get("High"),
                     low=ohlc.get("Low"),
@@ -264,14 +454,12 @@ def run_backtest(request: BacktestRequest) -> BacktestResponse:
     if request.include_segments:
         benchmark = None
         try:
-            if request.start_date and request.end_date:
-                benchmark = fetch_benchmark(
-                    start=request.start_date, end=request.end_date
-                )
+            if use_dates:
+                benchmark = fetch_benchmark(start=fetch_start, end=request.end_date)
             else:
                 benchmark = fetch_benchmark(period=request.period)
-            benchmark = benchmark.reindex(prices.index).ffill().dropna()
-        except ValueError as exc:
+            benchmark = benchmark.reindex(eval_prices.index).ffill().dropna()
+        except (ValueError, ProviderError) as exc:
             logger.warning("Benchmark unavailable: %s", exc)
             benchmark = None
 
@@ -285,7 +473,7 @@ def run_backtest(request: BacktestRequest) -> BacktestResponse:
         )
         segments = report.get("segments") or {}
 
-    daily_ret = prices.pct_change().dropna(how="all")
+    daily_ret = eval_prices.pct_change().dropna(how="all")
     risk_rows = evaluate_risk_methods(daily_ret)
     risk_models = [RiskComparisonRow.model_validate(r) for r in risk_rows]
 
@@ -293,6 +481,15 @@ def run_backtest(request: BacktestRequest) -> BacktestResponse:
     events = [_signal_row(e) for e in (result.signal_events or [])]
     trades_truncated = len(trades) > TRADE_CAP
     events_truncated = len(events) > SIGNAL_CAP
+    coverage_rows = [TickerCoverageRow.model_validate(row.to_dict()) for row in coverage]
+    integrity = meta.get("integrity") or {}
+    diagnostics = BacktestDiagnostics.model_validate(
+        {
+            **(meta.get("diagnostics") or {}),
+            "integrity_ok": integrity.get("ok"),
+            "integrity_errors": list(integrity.get("errors") or [])[:20],
+        }
+    )
 
     extra = {
         "risk_comparison": [r.model_dump() for r in risk_models],
@@ -300,6 +497,9 @@ def run_backtest(request: BacktestRequest) -> BacktestResponse:
         "n_signal_events": len(events),
         "label": "control_panel_backtest",
         "tickers": list(prices.columns),
+        "data_coverage": [row.model_dump() for row in coverage_rows],
+        "warnings": warnings,
+        "request": request.model_dump(mode="json"),
     }
     artifacts = dict(result.artifact_paths or {})
     if not artifacts:
@@ -331,11 +531,13 @@ def run_backtest(request: BacktestRequest) -> BacktestResponse:
         if k != "directory" and isinstance(v, str)
     }
 
+    positions, positions_downsampled = _position_history(result.weights_history)
+
     return BacktestResponse(
         tickers=list(prices.columns),
         initial_capital=request.initial_capital,
-        window=_window_from_prices(prices, period_used),
-        research_windows=_research_windows(prices),
+        window=_backtest_window(prices, eval_prices, meta, period_used, prefetch),
+        research_windows=_research_windows(eval_prices),
         metrics=_metrics_block(metrics),
         baselines=baselines,
         equity_curve=_equity_points(result.equity, "strategy"),
@@ -348,9 +550,14 @@ def run_backtest(request: BacktestRequest) -> BacktestResponse:
         trades_truncated=trades_truncated,
         signal_events=events[:SIGNAL_CAP],
         signal_events_truncated=events_truncated,
-        position_history=_position_history(result.weights_history),
+        position_history=positions,
+        position_history_downsampled=positions_downsampled,
         risk_comparison=risk_models,
         artifact_paths=rel_paths,
+        data_coverage=coverage_rows,
+        warnings=warnings,
+        diagnostics=diagnostics,
+        strategies=meta.get("strategies") or {},
     )
 
 
@@ -518,4 +725,217 @@ def run_agent(request: AgentRequest) -> AgentResponse:
         leaderboard=leaderboard,
         utility_curve=summary.utility_curve or [],
         catalog_path=summary.catalog_path or "",
+        n_iterations_requested=request.n_iterations,
+        # Seeded baselines run in addition to the requested iterations, so the
+        # returned list is longer than `n_iterations` and the UI must say why.
+        n_seeded=max(0, len(iterations) - request.n_iterations),
+    )
+
+
+def get_meta() -> MetaResponse:
+    """Describe the engine's real capabilities so the UI can render from them."""
+    fields = [
+        FieldSpec(
+            name="initial_capital",
+            label="Starting capital",
+            kind="number",
+            default=RESEARCH["initial_capital"],
+            minimum=100.0,
+            step=500.0,
+            unit="$",
+            help="Starting portfolio value for the equity curve and metrics.",
+            modes=["backtest", "agent"],
+        ),
+        FieldSpec(
+            name="max_position",
+            label="Max position",
+            kind="percent",
+            default=0.15,
+            minimum=0.01,
+            maximum=1.0,
+            step=0.01,
+            help="Cap on any single name as a share of the book, before vol scaling.",
+            modes=["backtest", "live"],
+        ),
+        FieldSpec(
+            name="gross_exposure",
+            label="Gross exposure",
+            kind="percent",
+            default=1.0,
+            minimum=0.01,
+            maximum=5.0,
+            step=0.05,
+            help="Sum of absolute weights after sizing. 100% ≈ fully invested.",
+            modes=["backtest", "live"],
+        ),
+        FieldSpec(
+            name="target_volatility",
+            label="Target volatility",
+            kind="percent",
+            default=0.15,
+            minimum=0.01,
+            maximum=1.0,
+            step=0.01,
+            unit="annualized",
+            help=(
+                "Annualized risk the book is scaled toward. Scale-up is capped "
+                "at 2× leverage."
+            ),
+            modes=["backtest", "live"],
+        ),
+        FieldSpec(
+            name="take_profit_pct",
+            label="Take profit",
+            kind="percent",
+            default=RESEARCH["take_profit_pct"],
+            minimum=0.0,
+            maximum=1.0,
+            step=0.005,
+            help="Exit a lot once it gains this much, checked against each bar's high.",
+            modes=["backtest"],
+        ),
+        FieldSpec(
+            name="stop_loss_pct",
+            label="Stop loss",
+            kind="percent",
+            default=RESEARCH["stop_loss_pct"],
+            minimum=0.0,
+            maximum=1.0,
+            step=0.005,
+            help="Exit a lot once it loses this much, checked against each bar's low.",
+            modes=["backtest"],
+        ),
+        FieldSpec(
+            name="side_mode",
+            label="Sides",
+            kind="select",
+            default=RESEARCH["side_mode"],
+            choices=[m.value for m in SideMode],
+            help="Long only, or long and short from negative conviction.",
+            modes=["backtest"],
+        ),
+        FieldSpec(
+            name="rebalance_every",
+            label="Rebalance every",
+            kind="integer",
+            default=RESEARCH["rebalance_every"],
+            minimum=1,
+            maximum=63,
+            step=1,
+            unit="trading days",
+            help="Trading days between portfolio rebalances.",
+            modes=["backtest"],
+        ),
+        FieldSpec(
+            name="cost_bps",
+            label="Transaction cost",
+            kind="number",
+            default=RESEARCH["cost_bps"],
+            minimum=0.0,
+            maximum=200.0,
+            step=0.5,
+            unit="bps",
+            help="Round-trip cost charged on traded notional.",
+            modes=["backtest"],
+        ),
+        FieldSpec(
+            name="slippage_bps",
+            label="Slippage",
+            kind="number",
+            default=RESEARCH["slippage_bps"],
+            minimum=0.0,
+            maximum=200.0,
+            step=0.5,
+            unit="bps",
+            help="Adverse fill assumption added on top of transaction cost.",
+            modes=["backtest"],
+        ),
+        FieldSpec(
+            name="warmup_bars",
+            label="Warm-up",
+            kind="integer",
+            default=RESEARCH["warmup_bars"],
+            minimum=20,
+            maximum=756,
+            step=1,
+            unit="bars",
+            help=(
+                "Bars of a ticker's own price history required before its signals trade. "
+                "Counted per ticker, so a recent listing waits for its own warm-up."
+            ),
+            modes=["backtest"],
+        ),
+        FieldSpec(
+            name="n_iterations",
+            label="Discovery loops",
+            kind="integer",
+            default=2,
+            minimum=1,
+            maximum=5,
+            step=1,
+            help="Hypotheses the agent proposes and tests, on top of any seeds.",
+            modes=["agent"],
+        ),
+        FieldSpec(
+            name="seed_baselines",
+            label="Seed with baselines",
+            kind="bool",
+            default=True,
+            help="Start the leaderboard with classic TA strategies to beat.",
+            modes=["agent"],
+        ),
+    ]
+
+    default_rules = default_trading_rules()
+    strategies = [
+        StrategyMeta.model_validate(d) for d in list_strategies() if d.get("family") != "test"
+    ]
+    horizon_defaults = []
+    for horizon in HORIZONS:
+        strategy = default_rules.strategy_for(horizon)
+        horizon_defaults.append(
+            HorizonDefault(
+                horizon=horizon,
+                holding_bars=default_rules.holding_bars(horizon),
+                take_profit_pct=default_rules.take_profit_for(horizon),
+                stop_loss_pct=default_rules.stop_loss_for(horizon),
+                strategy_id=strategy.strategy_id,
+                strategy_name=strategy.name,
+                min_history=int(strategy.min_history),
+            )
+        )
+
+    return MetaResponse(
+        version=API_VERSION,
+        strategies=strategies,
+        horizon_defaults=horizon_defaults,
+        exit_reasons=[LabelInfo(id=k, **v) for k, v in EXIT_REASON_INFO.items()],
+        signal_statuses=[LabelInfo(id=k, **v) for k, v in SIGNAL_STATUS_INFO.items()],
+        timing_notes=TIMING_NOTES,
+        horizons=list(HORIZONS),
+        baselines=sorted(BASELINE_SIGNAL_FNS),
+        side_modes=[m.value for m in SideMode],
+        periods=["1y", "2y", "3y", "5y", "10y", "max"],
+        default_tickers={
+            "live": list(TRADING["tickers"]),
+            "backtest": list(RESEARCH["tickers"][:6]),
+            "agent": list(RESEARCH["tickers"][:6]),
+        },
+        universe=list(NASDAQ_UNIVERSE),
+        limits={
+            "trade_cap": float(TRADE_CAP),
+            "signal_cap": float(SIGNAL_CAP),
+            "position_cap": float(POSITION_CAP),
+            "min_backtest_days": 30.0,
+            "min_agent_days": 80.0,
+            "min_sample_days": float(MIN_SAMPLE_TRADING_DAYS),
+            "warmup_bars": float(RESEARCH["warmup_bars"]),
+            "min_warmup_bars": 20.0,
+            "max_warmup_bars": 756.0,
+            "max_tickers": 30.0,
+            "min_window_calendar_days": 28.0,
+            "max_leverage": 2.0,
+        },
+        fields=fields,
+        llm_enabled=bool(os.environ.get("OPENAI_API_KEY")),
     )

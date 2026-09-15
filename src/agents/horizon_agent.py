@@ -47,6 +47,7 @@ from src.backtest.performance_report import (
 from src.backtest.portfolio_sim import run_portfolio_backtest
 from src.backtest.splits import split_train_val_test
 from src.config import RESEARCH, RUNS_DIR
+from src.signals.base import get_strategy
 from src.signals.strategies import STRATEGIES, _rsi, HORIZON_CATALOG, horizon_principle
 
 SignalFn = Callable[[pd.Series], float]
@@ -208,6 +209,24 @@ TEMPLATES: dict[str, dict[str, Any]] = {
     },
 }
 
+# Registered strategies are proposable through the common Strategy interface:
+# the agent mutates parameters inside each ParamSpec's bounds, and the built
+# Strategy carries its id/version into every trade it produces.
+REGISTRY_TEMPLATES = ("ts_momentum_vol", "zscore_mean_reversion")
+
+
+def _registry_template(strategy_id: str) -> dict[str, Any]:
+    specs = get_strategy(strategy_id).info.params
+    return {
+        "params": {name: float(spec.default) for name, spec in specs.items()},
+        "bounds": {name: (spec.minimum, spec.maximum) for name, spec in specs.items()},
+        "build": lambda p, _sid=strategy_id: get_strategy(_sid, p),
+    }
+
+
+for _strategy_id in REGISTRY_TEMPLATES:
+    TEMPLATES[_strategy_id] = _registry_template(_strategy_id)
+
 HORIZON_SEED_TEMPLATE = {
     "1d": "sma_rsi",
     "3d": "reversal",
@@ -218,7 +237,7 @@ HORIZON_SEED_TEMPLATE = {
     "3m": "momentum_skip",
 }
 
-MUTATABLE = {"sma_rsi", "bollinger_squeeze", "reversal", "momentum_skip"}
+MUTATABLE = {"sma_rsi", "bollinger_squeeze", "reversal", "momentum_skip", *REGISTRY_TEMPLATES}
 BASELINE_SEED_ORDER = ["buy_and_hold", "sma_cross", "rsi_mean_reversion", "momentum_20d"]
 
 
@@ -253,14 +272,16 @@ def _mutate_params(
 
 def _pick_complementary_template(current: str, insights: str, rng: np.random.Generator) -> str:
     """When stagnating, prefer a family different from the current one."""
-    options = [t for t in MUTATABLE if t != current]
+    options = sorted(t for t in MUTATABLE if t != current)
     low = insights.lower()
     if "momentum" in low or "trend" in low:
-        preferred = [t for t in options if t in {"reversal", "bollinger_squeeze"}]
+        preferred = [
+            t for t in options if t in {"reversal", "bollinger_squeeze", "zscore_mean_reversion"}
+        ]
         if preferred:
             return str(rng.choice(preferred))
     if "mean" in low or "revert" in low or "bear" in low:
-        preferred = [t for t in options if t in {"momentum_skip", "sma_rsi"}]
+        preferred = [t for t in options if t in {"momentum_skip", "sma_rsi", "ts_momentum_vol"}]
         if preferred:
             return str(rng.choice(preferred))
     return str(rng.choice(options)) if options else current

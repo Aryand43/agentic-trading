@@ -2,7 +2,11 @@
 
 Research desk: multi-horizon signals, backtests, risk comparison, and a discovery agent.
 
-Methods: [`docs/METHODS.md`](docs/METHODS.md). Backtests are not live trading.
+- Methods: [`docs/METHODS.md`](docs/METHODS.md)
+- Backtest timing, configuration and audit schema: [`docs/BACKTEST_SPEC.md`](docs/BACKTEST_SPEC.md)
+- Adding a strategy: [`docs/ADDING_A_STRATEGY.md`](docs/ADDING_A_STRATEGY.md)
+
+Backtests are not live trading.
 
 ## Desk
 
@@ -16,14 +20,57 @@ uvicorn api.main:app --reload --host 127.0.0.1 --port 8000
 cd frontend && npm install && npm run dev -- --host 127.0.0.1 --port 5173
 ```
 
-Open http://127.0.0.1:5173 — **Backtest**, **Live**, **Agent**. Window is 1y / 3y / 5y.
+Open http://127.0.0.1:5173. There are three modes: **Backtest**, **Live** and
+**Agent**. The window is a 1y / 3y / 5y preset or a custom start/end date;
+for custom dates, warm-up history is loaded before the start date.
+
+In **Backtest**, *Horizons, exits & strategies* lets you:
+- choose which horizons trade,
+- set take-profit and stop-loss per horizon,
+- pick or blend a strategy for each horizon.
+
+The *Active configuration* box shows exactly what Run will send. Invalid input,
+such as an end date before the start or a horizon missing its exit levels,
+disables Run and explains why.
+
+## Backtest timing, in one paragraph
+
+A decision at bar T uses closes through T only and is sized on equity at T's
+close. Entries and rebalance exits fill at the open of T+1. A horizon of h
+sessions exits at the close of entry bar + h − 1. Take-profit and stop-loss use
+the high/low of bars after the fill. Warm-up is counted per ticker, so a recent
+listing waits for its own history. Positions still open on the last bar are
+liquidated there (`end_of_data`). Every run is checked for chronology, cost
+arithmetic and PnL reconciliation (`diagnostics.integrity_ok`). Details:
+[`docs/BACKTEST_SPEC.md`](docs/BACKTEST_SPEC.md).
+
+## Strategies
+
+| id | What it does |
+|---|---|
+| `catalog_1d` … `catalog_3m` | The original per-horizon rules (VWAP breakout, ConnorsRSI, Bollinger squeeze, SMA(10)/SMA(50)+RSI, residual reversal, short-term reversal, Jegadeesh-Titman). Default for each horizon |
+| `ts_momentum_vol` | Time-series momentum: formation return (skipping recent days) divided by its expected volatility |
+| `zscore_mean_reversion` | Fades rolling z-score stretches beyond a neutral band (Bollinger in z units) |
+
+Every trade carries the strategy id, version (a hash of its parameters), the
+ensemble constituents and weights, and the sizing decision. None of these
+strategies comes with a performance claim; compare them out of sample.
 
 ## API
 
+- `GET /api/meta` — horizons, strategies, horizon defaults, exit-reason and signal-status vocabulary, limits
 - `POST /api/run` — live snapshot
-- `POST /api/backtest` — equity, trades, risk comparison
+- `POST /api/backtest` — equity, trades with provenance, signal events with status, data coverage, diagnostics, risk comparison
 - `POST /api/agent` — horizon discovery loop
 - `GET /api/backtest/{run_id}/trades` · `/audit` · `/risk`
+
+Errors:
+- **400 / 422:** invalid input, such as a malformed symbol or inconsistent configuration.
+- **422:** the provider returned no data for the symbols.
+- **503:** the market data provider is unreachable.
+
+Symbols are normalized (`nasdaq:stfs` → `STFS`, `brk.b` → `BRK-B`). Tickers
+without usable data are excluded and reported under `data_coverage`.
 
 ## CLI
 
@@ -34,4 +81,21 @@ python -m examples.run_paper_experiment
 python -m examples.run_paper_experiment --plan
 ```
 
-Reports → `reports/<run_id>/`. Paper tables → `reports/paper/`. Agent runs → `runs/`. Cache → `data/cache/`. Optional LLM: `OPENAI_API_KEY`.
+Output locations:
+- Reports: `reports/<run_id>/`
+- Paper tables: `reports/paper/`
+- Agent runs: `runs/`
+- Price cache: `data/cache/`
+
+Optional LLM: `OPENAI_API_KEY`.
+
+## Tests
+
+```bash
+python -m pytest --ignore=src/risk/engine/test_real_markets.py --ignore=frontend/e2e --ignore=tests/load
+cd frontend && npx tsc -b && npx vitest run
+```
+
+The unit suites are fully offline: synthetic data with yfinance mocked.
+`src/risk/engine/test_real_markets.py` and `frontend/e2e/` need network access
+and running servers.

@@ -1,108 +1,110 @@
-import { useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useState } from 'react'
 import { AgentHistory } from './components/AgentHistory'
+import { BaselineTable } from './components/BaselineTable'
 import { ControlPanel } from './components/ControlPanel'
-import { ConvictionChart } from './components/ConvictionChart'
+import { DataCoverage } from './components/DataCoverage'
 import { EquityChart } from './components/EquityChart'
-import { HintLabel } from './components/Hint'
-import { HorizonGrid } from './components/HorizonGrid'
-import { MetaStrip } from './components/MetaStrip'
+import { ExitBreakdown } from './components/ExitBreakdown'
+import { ExposureChart } from './components/ExposureChart'
+import { LiveBook } from './components/LiveBook'
+import { MetricTiles } from './components/MetricTiles'
 import { RiskComparisonTable } from './components/RiskComparisonTable'
+import { RunManifest } from './components/RunManifest'
 import { SegmentReport } from './components/SegmentReport'
+import { SignalEventsTable } from './components/SignalEventsTable'
 import { TradeAuditTable } from './components/TradeAuditTable'
-import { WeightsChart } from './components/WeightsChart'
+import { WindowStrip } from './components/WindowStrip'
+import { Callout, Panel, Skeleton } from './components/ui'
 import { HINTS } from './content/hints'
-import { useAgent, useBacktest, usePipeline } from './hooks/usePipeline'
+import { useAgent, useBacktest, useDeskMeta, usePipeline } from './hooks/usePipeline'
+import { useDeskSettings } from './hooks/useDeskSettings'
 import { DESK_VERSION, formatDeskError } from './lib/errors'
-import type { RunMode, WindowInfo } from './types/pipeline'
+import { buildAgentRequest, buildBacktestRequest } from './lib/request'
+import { validateSettings } from './lib/validation'
+import type { RunMode } from './types/pipeline'
 
-function parseTickers(raw: string): string[] {
-  return raw
-    .split(/[\s,]+/)
-    .map((t) => t.trim().toUpperCase())
-    .filter(Boolean)
-}
-
-function fmtPct(x: number): string {
-  return `${(x * 100).toFixed(1)}%`
-}
+type Section = { id: string; label: string }
 
 export default function App() {
+  const { meta, reachable } = useDeskMeta()
+  const { settings, update, reset, overrideCount } = useDeskSettings(meta)
+
   const pipeline = usePipeline()
   const backtest = useBacktest()
   const agent = useAgent()
 
   const [mode, setMode] = useState<RunMode>('backtest')
-  const [tickersInput, setTickersInput] = useState('AAPL, MSFT, NVDA')
-  const [maxPosition, setMaxPosition] = useState(0.15)
-  const [grossExposure, setGrossExposure] = useState(1.0)
-  const [targetVolatility, setTargetVolatility] = useState(0.15)
-  const [period, setPeriod] = useState('3y')
-  const [initialCapital, setInitialCapital] = useState(10_000)
-  const [includeBaselines, setIncludeBaselines] = useState(true)
-  const [includeSegments, setIncludeSegments] = useState(true)
-  const [horizon, setHorizon] = useState('10d')
-  const [iterations, setIterations] = useState(2)
-  const [liveOpen, setLiveOpen] = useState(true)
 
-  const loading = pipeline.loading || backtest.loading || agent.loading
-  const error = formatDeskError(pipeline.error || backtest.error || agent.error)
+  const active = mode === 'live' ? pipeline : mode === 'agent' ? agent : backtest
+  const error = formatDeskError(active.error)
+  const minSampleDays = meta?.limits?.min_sample_days ?? 120
 
-  const tickersOrNull = () => {
-    const parsed = parseTickers(tickersInput)
-    return parsed.length ? parsed : null
-  }
+  const issues = useMemo(() => validateSettings(settings, mode, meta), [settings, mode, meta])
 
-  const windowFields = () => ({
-    start_date: null,
-    end_date: null,
-    period: period || '3y',
-  })
-
-  const handleRun = async () => {
-    const tickers = tickersOrNull()
+  const handleRun = useCallback(async () => {
+    // The panel disables Run while issues exist; this guards the shortcut too.
+    if (issues.length) return
     if (mode === 'live') {
       await pipeline.run({
-        tickers,
-        max_position: maxPosition,
-        gross_exposure: grossExposure,
-        target_volatility: targetVolatility,
+        tickers: settings.tickers.length ? settings.tickers : null,
+        max_position: settings.maxPosition,
+        gross_exposure: settings.grossExposure,
+        target_volatility: settings.targetVolatility,
       })
-      setLiveOpen(true)
       return
     }
     if (mode === 'backtest') {
-      await backtest.run({
-        tickers,
-        ...windowFields(),
-        initial_capital: initialCapital,
-        max_position: maxPosition,
-        gross_exposure: grossExposure,
-        target_volatility: targetVolatility,
-        include_baselines: includeBaselines,
-        include_segments: includeSegments,
-      })
+      await backtest.run(buildBacktestRequest(settings))
       return
     }
-    await agent.run({
-      tickers,
-      ...windowFields(),
-      horizon,
-      n_iterations: iterations,
-      initial_capital: initialCapital,
-    })
-  }
+    await agent.run(buildAgentRequest(settings))
+  }, [issues, mode, settings, pipeline, backtest, agent])
 
-  const activeWindow: WindowInfo | null = useMemo(() => {
-    if (backtest.data?.window) return backtest.data.window
-    if (agent.data?.window) return agent.data.window
-    return null
-  }, [backtest.data, agent.data])
+  // ⌘↵ / Ctrl+↵ runs from anywhere, including inside an input.
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if ((e.metaKey || e.ctrlKey) && e.key === 'Enter' && !active.loading) {
+        e.preventDefault()
+        void handleRun()
+      }
+    }
+    window.addEventListener('keydown', onKeyDown)
+    return () => window.removeEventListener('keydown', onKeyDown)
+  }, [handleRun, active.loading])
 
-  const hasResults = Boolean(backtest.data || agent.data || pipeline.data)
+  const bt = backtest.data
+  const hasTrades = Boolean(bt?.trades?.length)
+  const hasPositions = Boolean(bt?.position_history?.length)
+  const hasSignals = Boolean(bt?.signal_events?.length)
+  const hasRisk = Boolean(bt?.risk_comparison?.length)
+  const hasSegments = Boolean(bt?.segments && Object.keys(bt.segments).length)
+
+  const sections = useMemo<Section[]>(() => {
+    if (mode === 'backtest' && bt) {
+      return [
+        { id: 'performance', label: 'Performance' },
+        ...(hasPositions ? [{ id: 'exposure', label: 'Exposure' }] : []),
+        ...(hasTrades ? [{ id: 'trades', label: 'Trades' }] : []),
+        ...(hasSignals ? [{ id: 'signals', label: 'Signals' }] : []),
+        ...(hasRisk ? [{ id: 'risk', label: 'Risk' }] : []),
+        ...(hasSegments ? [{ id: 'segments', label: 'Segments' }] : []),
+        { id: 'manifest', label: 'Run setup' },
+      ]
+    }
+    if (mode === 'agent' && agent.data) return [{ id: 'agent', label: 'Discovery' }]
+    if (mode === 'live' && pipeline.data) return [{ id: 'live', label: 'Live book' }]
+    return []
+  }, [mode, bt, agent.data, pipeline.data, hasPositions, hasTrades, hasSignals, hasRisk, hasSegments])
+
+  const industrySuppressed =
+    mode === 'backtest' &&
+    bt != null &&
+    settings.includeSegments &&
+    bt.tickers.length > 10 &&
+    !Object.keys(bt.segments?.industry ?? {}).length
 
   return (
     <div className="relative isolate mx-auto flex min-h-screen w-full max-w-3xl min-w-0 flex-col gap-8 px-4 py-8 sm:max-w-5xl sm:px-6 sm:py-10 lg:max-w-6xl">
-      {/* Brand bar — tight */}
       <header className="flex flex-wrap items-end justify-between gap-3 border-b border-line/80 pb-5">
         <div>
           <p className="font-mono text-[11px] uppercase tracking-[0.18em] text-teal">
@@ -112,292 +114,287 @@ export default function App() {
             Research desk
           </h1>
         </div>
-        <p className="font-mono text-[11px] text-muted">{DESK_VERSION}</p>
+        <p className="font-mono text-[11px] text-muted">
+          {DESK_VERSION}
+          {meta ? <span className="ml-2 text-line">api {meta.version}</span> : null}
+        </p>
       </header>
+
+      {reachable === false ? (
+        <Callout tone="error" title="Can't reach the API">
+          Start it with{' '}
+          <code className="rounded bg-white/70 px-1 font-mono text-[12px]">
+            uvicorn api.main:app --reload --port 8000
+          </code>
+          . Controls below fall back to built-in defaults until it responds.
+        </Callout>
+      ) : null}
 
       <ControlPanel
         mode={mode}
         onModeChange={setMode}
-        tickersInput={tickersInput}
-        onTickersChange={setTickersInput}
-        maxPosition={maxPosition}
-        onMaxPositionChange={setMaxPosition}
-        grossExposure={grossExposure}
-        onGrossExposureChange={setGrossExposure}
-        targetVolatility={targetVolatility}
-        onTargetVolatilityChange={setTargetVolatility}
-        period={period}
-        onPeriodChange={setPeriod}
-        initialCapital={initialCapital}
-        onInitialCapitalChange={setInitialCapital}
-        includeBaselines={includeBaselines}
-        onIncludeBaselinesChange={setIncludeBaselines}
-        includeSegments={includeSegments}
-        onIncludeSegmentsChange={setIncludeSegments}
-        horizon={horizon}
-        onHorizonChange={setHorizon}
-        iterations={iterations}
-        onIterationsChange={setIterations}
-        loading={loading}
+        settings={settings}
+        onSettingChange={update}
+        onReset={reset}
+        overrideCount={overrideCount(mode)}
+        meta={meta}
+        loading={active.loading}
         onRun={handleRun}
+        onCancel={active.cancel}
+        elapsed={active.elapsed}
+        issues={issues}
       />
 
       {error ? (
-        <div
-          role="alert"
-          className="rounded-lg border border-rose/20 bg-rose-soft/40 px-4 py-3 text-sm animate-[fadeIn_0.25s_ease-out]"
+        <Callout tone="error" title="Run failed">
+          {error}
+        </Callout>
+      ) : null}
+
+      {sections.length > 1 ? (
+        <nav
+          aria-label="Results"
+          className="sticky top-0 z-20 -mx-4 flex gap-1 overflow-x-auto border-b border-line bg-fog/90 px-4 py-2 backdrop-blur sm:-mx-6 sm:px-6"
         >
-          <p className="font-medium text-ink">Run failed</p>
-          <p className="mt-0.5 text-rose/95">{error}</p>
+          {sections.map((section) => (
+            <a
+              key={section.id}
+              href={`#${section.id}`}
+              className="shrink-0 rounded-md px-2.5 py-1 text-xs font-medium text-muted transition hover:bg-mist hover:text-ink"
+            >
+              {section.label}
+            </a>
+          ))}
+        </nav>
+      ) : null}
+
+      {active.loading && !active.data ? <LoadingState mode={mode} /> : null}
+
+      {!active.loading && !active.data && !error ? <EmptyState mode={mode} /> : null}
+
+      {mode === 'backtest' && bt ? (
+        <div className="min-w-0 space-y-10 animate-[fadeIn_0.35s_ease-out]">
+          <Panel
+            id="performance"
+            title="Performance"
+            subtitle="Multi-horizon book against classic baselines"
+            hint={HINTS.equityCurve}
+          >
+            <div className="space-y-5">
+              <WindowStrip
+                window={bt.window}
+                researchWindows={bt.research_windows}
+                initialCapital={bt.initial_capital}
+                tickers={bt.tickers}
+                minSampleDays={minSampleDays}
+              />
+              <DataCoverage coverage={bt.data_coverage} warnings={bt.warnings} />
+              <MetricTiles
+                metrics={bt.metrics}
+                initialCapital={bt.initial_capital}
+                nTrades={
+                  // The inline trade list is capped; diagnostics count every fill.
+                  bt.diagnostics
+                    ? Object.entries(bt.diagnostics.exit_reason_counts)
+                        .filter(([reason]) => reason !== 'rejected')
+                        .reduce((acc, [, n]) => acc + n, 0)
+                    : bt.trades?.length
+                }
+              />
+              <div className="min-w-0 overflow-hidden rounded-lg border border-line bg-white p-3 sm:p-4">
+                <EquityChart
+                  equityCurve={bt.equity_curve}
+                  baselineCurves={bt.baseline_curves}
+                  initialCapital={bt.initial_capital}
+                  trades={bt.trades}
+                  effectiveStart={bt.window.effective_start}
+                />
+              </div>
+              {Object.keys(bt.baselines).length ? (
+                <BaselineTable metrics={bt.metrics} baselines={bt.baselines} />
+              ) : (
+                <p className="text-sm text-muted">
+                  No baselines were run — turn one on in <em>Compare against</em> to see whether the
+                  book beat buy-and-hold.
+                </p>
+              )}
+            </div>
+          </Panel>
+
+          {hasPositions ? (
+            <Panel
+              id="exposure"
+              title="Exposure"
+              subtitle="Where the capital actually sat, day by day"
+              hint={HINTS.exposure}
+            >
+              <div className="min-w-0 overflow-hidden rounded-lg border border-line bg-white p-3 sm:p-4">
+                <ExposureChart
+                  positions={bt.position_history ?? []}
+                  downsampled={bt.position_history_downsampled}
+                />
+              </div>
+            </Panel>
+          ) : null}
+
+          {hasTrades ? (
+            <Panel
+              id="trades"
+              title="Trade audit"
+              subtitle="Every fill with its strategy, sizing decision, exit reason and net PnL"
+              hint={HINTS.tradeAudit}
+            >
+              <div className="space-y-5">
+                <ExitBreakdown diagnostics={bt.diagnostics} meta={meta} />
+                <TradeAuditTable
+                  trades={bt.trades ?? []}
+                  signalEvents={bt.signal_events}
+                  truncated={bt.trades_truncated}
+                  runId={bt.run_id}
+                  meta={meta}
+                />
+              </div>
+            </Panel>
+          ) : null}
+
+          {hasSignals ? (
+            <Panel
+              id="signals"
+              title="Signal events"
+              subtitle="What the engine saw, including signals that never became a trade"
+              hint={HINTS.signalEvents}
+            >
+              <SignalEventsTable
+                events={bt.signal_events ?? []}
+                truncated={bt.signal_events_truncated}
+                runId={bt.run_id}
+                meta={meta}
+              />
+            </Panel>
+          ) : null}
+
+          {hasRisk ? (
+            <Panel
+              id="risk"
+              title="Risk comparison"
+              subtitle="Predicted against realized — no method is ranked without these numbers"
+              hint={HINTS.riskComparison}
+            >
+              <RiskComparisonTable
+                rows={bt.risk_comparison ?? []}
+                minSampleDays={minSampleDays}
+              />
+            </Panel>
+          ) : null}
+
+          {hasSegments ? (
+            <Panel
+              id="segments"
+              title="Segments"
+              subtitle="Where the strategy wins and loses"
+              hint={HINTS.segments}
+            >
+              <div className="space-y-3">
+                <SegmentReport segments={bt.segments} />
+                {industrySuppressed ? (
+                  <p className="text-[11px] text-muted">
+                    Industry segmentation is skipped above 10 tickers — run a smaller universe to
+                    see it.
+                  </p>
+                ) : null}
+              </div>
+            </Panel>
+          ) : null}
+
+          <Panel
+            id="manifest"
+            title="Run setup"
+            subtitle="The rules this run executed under, and where its artifacts landed"
+            hint={HINTS.runManifest}
+          >
+            <RunManifest
+              runId={bt.run_id}
+              tradingRules={bt.trading_rules}
+              artifactPaths={bt.artifact_paths}
+            />
+          </Panel>
         </div>
       ) : null}
 
-      {!hasResults && !loading ? (
-        <p className="text-center text-sm text-muted">
-          Choose a window, then run a <span className="text-ink">backtest</span>.
-        </p>
+      {mode === 'agent' && agent.data ? (
+        <Panel
+          id="agent"
+          title="Discovery"
+          subtitle="Hypotheses ranked by out-of-sample utility"
+          hint={HINTS.agentHistory}
+        >
+          <div className="animate-[fadeIn_0.35s_ease-out]">
+            <AgentHistory data={agent.data} />
+          </div>
+        </Panel>
       ) : null}
 
-      {backtest.data ? (
-        <section className="relative z-0 min-w-0 space-y-5 animate-[fadeIn_0.35s_ease-out]">
-          {activeWindow ? (
-            <div className="space-y-1">
-              <p className="font-mono text-xs text-muted">
-                <span className="text-ink">
-                  {activeWindow.start}
-                  <span className="mx-1.5 text-line">→</span>
-                  {activeWindow.end}
-                </span>
-                <span className="mx-2 text-line">·</span>
-                {activeWindow.n_days} trading days
-                {activeWindow.n_days < 120 ? (
-                  <span className="ml-2 text-rose">low sample</span>
-                ) : null}
-                <span className="mx-2 text-line">·</span>$
-                {backtest.data.initial_capital.toLocaleString()}
-                <span className="mx-2 text-line">·</span>
-                {backtest.data.tickers.join(', ')}
-              </p>
-              {backtest.data.research_windows?.train ? (
-                <p className="font-mono text-[11px] text-muted">
-                  <span className="text-muted">Train </span>
-                  <span className="text-ink">
-                    {backtest.data.research_windows.train.start}→
-                    {backtest.data.research_windows.train.end}
-                  </span>
-                  <span className="mx-1.5 text-line">·</span>
-                  <span className="text-muted">Val </span>
-                  <span className="text-ink">
-                    {backtest.data.research_windows.val?.start}→
-                    {backtest.data.research_windows.val?.end}
-                  </span>
-                  <span className="mx-1.5 text-line">·</span>
-                  <span className="text-muted">Test </span>
-                  <span className="text-ink">
-                    {backtest.data.research_windows.test?.start}→
-                    {backtest.data.research_windows.test?.end}
-                  </span>
-                </p>
-              ) : null}
-            </div>
-          ) : null}
-
-          <div>
-            <h2 className="text-lg font-semibold tracking-tight text-ink">
-              <HintLabel label="Capital" text={HINTS.equityCurve} />
-            </h2>
-            <p className="mt-0.5 text-sm text-muted">Multi-horizon book vs baselines</p>
+      {mode === 'live' && pipeline.data ? (
+        <Panel
+          id="live"
+          title="Live book"
+          subtitle="Conviction, weights and horizon votes as of the last close"
+          hint={HINTS.modeLive}
+        >
+          <div className="animate-[fadeIn_0.35s_ease-out]">
+            <LiveBook data={pipeline.data} />
           </div>
-
-          <div className="grid min-w-0 grid-cols-2 gap-px overflow-hidden rounded-lg border border-line bg-line sm:grid-cols-5">
-            <MetricCell label="Sharpe" value={backtest.data.metrics.sharpe.toFixed(2)} />
-            <MetricCell
-              label="ARR"
-              value={fmtPct(backtest.data.metrics.annualized_return)}
-              tone={backtest.data.metrics.annualized_return >= 0 ? 'up' : 'down'}
-            />
-            <MetricCell
-              label="Max DD"
-              value={fmtPct(backtest.data.metrics.max_drawdown)}
-              tone="down"
-            />
-            <MetricCell
-              label="Hit"
-              value={fmtPct(
-                backtest.data.metrics.signal_hit_rate ?? backtest.data.metrics.hit_rate,
-              )}
-            />
-            <MetricCell
-              label="Utility"
-              value={(backtest.data.metrics.utility ?? 0).toFixed(2)}
-            />
-          </div>
-
-          <div className="min-w-0 overflow-hidden rounded-lg border border-line bg-white/80 p-3 sm:p-4">
-            <EquityChart
-              equityCurve={backtest.data.equity_curve}
-              baselineCurves={backtest.data.baseline_curves}
-              initialCapital={backtest.data.initial_capital}
-              trades={backtest.data.trades}
-            />
-          </div>
-
-          {Object.keys(backtest.data.baselines).length > 0 ? (
-            <div className="overflow-x-auto">
-              <table className="w-full text-left text-sm">
-                <thead>
-                  <tr className="border-b border-line text-[11px] uppercase tracking-wide text-muted">
-                    <th className="pb-2 pr-4 font-medium">Series</th>
-                    <th className="pb-2 pr-4 font-medium">Sharpe</th>
-                    <th className="pb-2 pr-4 font-medium">Return</th>
-                    <th className="pb-2 font-medium">Max DD</th>
-                  </tr>
-                </thead>
-                <tbody className="font-mono text-[13px]">
-                  <tr className="border-b border-line/70">
-                    <td className="py-2.5 pr-4 font-sans font-medium">Strategy</td>
-                    <td className="py-2.5 pr-4">{backtest.data.metrics.sharpe.toFixed(2)}</td>
-                    <td className="py-2.5 pr-4">{fmtPct(backtest.data.metrics.total_return)}</td>
-                    <td className="py-2.5">{fmtPct(backtest.data.metrics.max_drawdown)}</td>
-                  </tr>
-                  {Object.entries(backtest.data.baselines).map(([name, m]) => (
-                    <tr key={name} className="border-b border-line/70 last:border-0">
-                      <td className="py-2.5 pr-4 font-sans font-medium capitalize">
-                        {name.replace(/_/g, ' ')}
-                      </td>
-                      <td className="py-2.5 pr-4">{m.sharpe.toFixed(2)}</td>
-                      <td className="py-2.5 pr-4">{fmtPct(m.total_return)}</td>
-                      <td className="py-2.5">{fmtPct(m.max_drawdown)}</td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-          ) : null}
-        </section>
-      ) : null}
-
-      {backtest.data?.trades && backtest.data.trades.length > 0 ? (
-        <section className="space-y-3 border-t border-line pt-6 animate-[fadeIn_0.35s_ease-out]">
-          <div>
-            <h2 className="text-lg font-semibold tracking-tight text-ink">
-              <HintLabel label="Trade audit" text={HINTS.tradeAudit} />
-            </h2>
-            <p className="mt-0.5 text-sm text-muted">Every fill, exit reason, and PnL</p>
-          </div>
-          <TradeAuditTable
-            trades={backtest.data.trades}
-            signalEvents={backtest.data.signal_events}
-            truncated={backtest.data.trades_truncated}
-          />
-        </section>
-      ) : null}
-
-      {backtest.data?.risk_comparison && backtest.data.risk_comparison.length > 0 ? (
-        <section className="space-y-3 border-t border-line pt-6 animate-[fadeIn_0.35s_ease-out]">
-          <div>
-            <h2 className="text-lg font-semibold tracking-tight text-ink">
-              <HintLabel label="Risk comparison" text={HINTS.riskComparison} />
-            </h2>
-            <p className="mt-0.5 text-sm text-muted">
-              Predicted vs realized — no method is ranked without these numbers
-            </p>
-          </div>
-          <RiskComparisonTable rows={backtest.data.risk_comparison} />
-        </section>
-      ) : null}
-
-      {backtest.data?.segments && Object.keys(backtest.data.segments).length > 0 ? (
-        <section className="space-y-3 border-t border-line pt-6 animate-[fadeIn_0.35s_ease-out]">
-          <div>
-            <h2 className="text-lg font-semibold tracking-tight text-ink">
-              <HintLabel label="Segments" text={HINTS.segments} />
-            </h2>
-            <p className="mt-0.5 text-sm text-muted">Regime, volatility, industry</p>
-          </div>
-          <SegmentReport segments={backtest.data.segments} />
-        </section>
-      ) : null}
-
-      {agent.data ? (
-        <section className="space-y-3 border-t border-line pt-6 animate-[fadeIn_0.35s_ease-out]">
-          <div>
-            <h2 className="text-lg font-semibold tracking-tight text-ink">
-              <HintLabel label="Agent" text={HINTS.agentHistory} />
-            </h2>
-            <p className="mt-0.5 text-sm text-muted">Iterations by out-of-sample utility</p>
-          </div>
-          <AgentHistory data={agent.data} />
-        </section>
-      ) : null}
-
-      {pipeline.data ? (
-        <section className="border-t border-line pt-6 animate-[fadeIn_0.35s_ease-out]">
-          <button
-            type="button"
-            onClick={() => setLiveOpen((o) => !o)}
-            className="flex w-full items-baseline justify-between gap-3 text-left"
-          >
-            <div>
-              <h2 className="text-lg font-semibold tracking-tight text-ink">Live book</h2>
-              <p className="text-sm text-muted">Conviction, weights, horizons</p>
-            </div>
-            <span className="font-mono text-xs text-muted">{liveOpen ? 'Hide' : 'Show'}</span>
-          </button>
-          {liveOpen ? (
-            <div className="mt-5 space-y-6">
-              <div className="grid gap-6 lg:grid-cols-2">
-                <div>
-                  <h3 className="mb-2 text-xs font-medium uppercase tracking-wide text-muted">
-                    <HintLabel label="Conviction" text={HINTS.conviction} />
-                  </h3>
-                  <ConvictionChart conviction={pipeline.data.conviction} />
-                </div>
-                <div>
-                  <h3 className="mb-2 text-xs font-medium uppercase tracking-wide text-muted">
-                    <HintLabel label="Weights" text={HINTS.weights} />
-                  </h3>
-                  <WeightsChart weights={pipeline.data.weights} />
-                </div>
-              </div>
-              <div>
-                <h3 className="mb-2 text-xs font-medium uppercase tracking-wide text-muted">
-                  <HintLabel label="Horizons" text={HINTS.horizonSignals} />
-                </h3>
-                <HorizonGrid
-                  tickers={pipeline.data.tickers}
-                  horizons={pipeline.data.horizons}
-                  signals={pipeline.data.signals}
-                />
-              </div>
-              <MetaStrip
-                portfolioVolatility={pipeline.data.portfolio_volatility}
-                targetVolatility={pipeline.data.target_volatility}
-                volatilities={pipeline.data.volatilities}
-              />
-            </div>
-          ) : null}
-        </section>
+        </Panel>
       ) : null}
     </div>
   )
 }
 
-function MetricCell({
-  label,
-  value,
-  tone,
-}: {
-  label: string
-  value: string
-  tone?: 'up' | 'down'
-}) {
-  const toneClass =
-    tone === 'up' ? 'text-teal' : tone === 'down' ? 'text-rose' : 'text-ink'
+function LoadingState({ mode }: { mode: RunMode }) {
   return (
-    <div className="bg-white/90 px-3 py-3 sm:px-4">
-      <p className="text-[10px] font-medium uppercase tracking-wide text-muted">{label}</p>
-      <p className={`mt-0.5 font-mono text-lg font-semibold tabular-nums ${toneClass}`}>{value}</p>
+    <div className="space-y-5" aria-busy="true" aria-live="polite">
+      <Skeleton className="h-4 w-72" />
+      <div className="grid grid-cols-2 gap-px overflow-hidden rounded-lg border border-line bg-line sm:grid-cols-5">
+        {Array.from({ length: 5 }).map((_, i) => (
+          <div key={i} className="space-y-2 bg-white px-4 py-3">
+            <Skeleton className="h-2.5 w-14" />
+            <Skeleton className="h-5 w-16" />
+          </div>
+        ))}
+      </div>
+      <Skeleton className="h-72 w-full rounded-lg" />
+      <p className="text-center text-sm text-muted">
+        {mode === 'agent'
+          ? 'Proposing strategies, backtesting each across train / val / test…'
+          : mode === 'live'
+            ? 'Scoring every horizon and sizing the book…'
+            : 'Downloading history, simulating fills, scoring risk…'}
+      </p>
+    </div>
+  )
+}
+
+function EmptyState({ mode }: { mode: RunMode }) {
+  const copy = {
+    backtest: {
+      title: 'Run a backtest',
+      body: 'Pick a universe and a window, then run. You get an equity curve against baselines, every fill with its exit reason, exposure over time, and a risk-model comparison.',
+    },
+    live: {
+      title: 'Take a live snapshot',
+      body: 'Scores each ticker across all seven horizons from the latest close, blends them into conviction, and sizes a book against your risk target.',
+    },
+    agent: {
+      title: 'Run discovery',
+      body: 'The agent proposes strategies for one horizon, backtests each on train / val / test, and ranks them by out-of-sample utility. Artifacts land under runs/.',
+    },
+  }[mode]
+
+  return (
+    <div className="rounded-xl border border-dashed border-line bg-white/50 px-6 py-10 text-center">
+      <p className="text-sm font-medium text-ink">{copy.title}</p>
+      <p className="mx-auto mt-1.5 max-w-md text-sm leading-relaxed text-muted">{copy.body}</p>
+      <p className="mt-3 font-mono text-[11px] text-muted">⌘↵ to run</p>
     </div>
   )
 }

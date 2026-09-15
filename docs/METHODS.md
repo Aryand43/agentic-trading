@@ -20,11 +20,15 @@ Horizons: `1d, 3d, 5d, 10d, 15d, 1m, 3m` with trading-day lengths 1, 3, 5, 10, 1
 
 ## Execution
 
-- **Entry:** T+1 **open** when Open exists; otherwise the next available **close** (`price_source` records which).
-- **Take-profit / stop-loss:** checked on that bar’s high/low. If the open gaps through the level, the fill is the **open**; otherwise the **threshold**. If high/low are missing, close is used and documented. If both TP and SL trade on the same bar, **stop-loss is assumed** (conservative).
-- **Horizon exit:** close at T+h, where h is the horizon’s trading-day count.
-- **Rebalance:** new entries only on schedule (`rebalance_every`, default 5). Flattened sleeves exit at close with `exit_reason=rebalance`.
-- **End of sample:** open lots close at the last close (`end_of_data`). Unfilled intents are `rejected`.
+Full contract, config schema and audit fields: [`BACKTEST_SPEC.md`](BACKTEST_SPEC.md).
+
+- **Decision:** after T's close, using Close through T. Size = target weight × equity at T's close.
+- **Entry:** T+1 **open** when Open exists; otherwise T+1 **close** (`entry_price_source` records which).
+- **Take-profit / stop-loss:** per horizon (`horizon_params`) or global. Checked on bars after the fill using high/low; an open fill can trigger on its own bar, a close fill from the next bar. If the open gaps through the level the fill is the **open**; otherwise the **threshold**. If both trade on one bar, **stop-loss is assumed** (conservative).
+- **Horizon exit:** close of entry bar + h − 1, where h is the horizon's holding bars.
+- **Rebalance:** new entries only on schedule (`rebalance_every`, default 5). A dropped sleeve exits at the **next open** (`exit_reason=rebalance`, `exit_decision_date` = the rebalance bar). It no longer fills at the deciding close.
+- **Warm-up:** `warmup_bars` of each ticker's **own** history before its signals trade; late listings are `suppressed_warmup` until then.
+- **End of sample:** open lots close at the last close (`end_of_data`). No entry fills on the final bar. Unfilled intents are `rejected` with a `rejection_reason`.
 
 This is **not** intraday or real-time execution. Daily bars cannot recover trade-through times.
 
@@ -72,9 +76,12 @@ Chronological splits in `src/backtest/splits.py` (defaults ≈ 756 / 126 / 15 tr
 ```bash
 pip install -r requirements.txt
 pip install -r api/requirements.txt
-python -m unittest src.backtest.test_execution src.risk.test_evaluation src.agents.test_proposal src.paper.test_experiment
+python -m pytest --ignore=src/risk/engine/test_real_markets.py --ignore=frontend/e2e --ignore=tests/load
+(cd frontend && npx tsc -b && npx vitest run)
 python -m examples.run_backtest --horizon 10d --portfolio --no-industry
 ```
+
+Strategies are deterministic functions of their parameters and the price history (no seeds involved); every trade records `strategy_version` and `config_version`.
 
 Artifacts: `reports/<run_id>/{trades.csv,trades.json,config.json,manifest.json,risk.json}`.
 Price cache: `data/cache/`. Agent runs: `runs/`.
@@ -86,3 +93,6 @@ Price cache: `data/cache/`. Agent runs: `runs/`.
 - yfinance gaps, adjustments, and survivorship are not corrected.
 - Minute-bar VaR functions are **not** the daily comparison table; do not mix the two scalings.
 - Backtest equity is not a live track record.
+- Strategies score each ticker from its own history; there is no cross-sectional (panel-ranked) strategy yet.
+- Take-profit / stop-loss are fixed percentages (global or per horizon). For very volatile small caps they trigger almost immediately; volatility-scaled levels are not implemented yet.
+- yfinance can return empty frames for network failures, so "no data for every symbol" cannot always be distinguished from an outage.

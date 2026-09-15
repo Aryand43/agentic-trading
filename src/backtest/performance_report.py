@@ -46,6 +46,18 @@ TEMPLATE_META: dict[str, dict[str, str]] = {
         "equation": "s = clip(z/2) of form-period return ending skip bars before last close",
         "trading_rules": "Long high-momentum names, short low-momentum after skip window.",
     },
+    "ts_momentum_vol": {
+        "family": "Time-series momentum (vol-scaled)",
+        "principle": "Risk-adjusted trend strength of the ticker's own formation-period return.",
+        "equation": "s = tanh([lnP(T-skip) - lnP(T-skip-L)] / (sigma_d * sqrt(L)) / scale)",
+        "trading_rules": "Long persistent risk-adjusted uptrends, short downtrends; skip recent days.",
+    },
+    "zscore_mean_reversion": {
+        "family": "Z-score mean reversion (Bollinger)",
+        "principle": "Fade log-price deviations beyond a neutral band around the rolling mean.",
+        "equation": "z = (lnP_T - mean_w)/std_w; s = -sign(z)*tanh((|z|-neutral)/band) if |z|>neutral",
+        "trading_rules": "Short stretched rallies, buy stretched sell-offs; flat inside the band.",
+    },
     "buy_and_hold": {
         "family": "Baseline buy & hold",
         "principle": "Always fully long the universe.",

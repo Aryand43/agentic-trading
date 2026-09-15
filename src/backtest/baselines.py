@@ -10,6 +10,7 @@ import numpy as np
 import pandas as pd
 
 from src.backtest.engine import BacktestResult, SignalFn, run_signal_backtest
+from src.signals.base import FunctionStrategy
 from src.signals.strategies import _rsi
 
 
@@ -72,9 +73,15 @@ def run_baseline(
     """Run a named classic TA baseline on the same panel as strategy backtests."""
     if name not in BASELINE_SIGNAL_FNS:
         raise ValueError(f"Unknown baseline {name!r}. Choose from {list(BASELINE_SIGNAL_FNS)}")
+    strategy = FunctionStrategy(
+        BASELINE_SIGNAL_FNS[name],
+        strategy_id=f"baseline_{name}",
+        name=name.replace("_", " ").capitalize(),
+        family="baseline",
+    )
     return run_signal_backtest(
         prices,
-        signal_fn=BASELINE_SIGNAL_FNS[name],
+        strategy=strategy,
         label=name,
         **kwargs,
     )

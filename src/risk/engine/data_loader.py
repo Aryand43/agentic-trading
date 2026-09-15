@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import logging
 import os
 from pathlib import Path
 
@@ -16,6 +17,10 @@ import pandas as pd
 import yfinance as yf
 
 from src.config import DATA_CACHE_DIR, RESEARCH, TRADING
+from src.data.coverage import NoMarketDataError, ProviderError
+from src.logging_utils import log_event
+
+logger = logging.getLogger(__name__)
 
 # Live desk prefers daily history first (signals + cache). Intraday is last resort.
 _LIVE_FALLBACKS: list[tuple[str, str]] = [
@@ -61,7 +66,9 @@ def _normalize_close(raw: pd.DataFrame | pd.Series, tickers: list[str]) -> pd.Da
     if missing:
         present = [t for t in tickers if t in frame.columns]
         if not present:
-            raise ValueError(f"No data returned for requested tickers. Missing: {missing}")
+            raise NoMarketDataError(
+                f"No data returned for requested tickers. Missing: {missing}", tickers=missing
+            )
         tickers = present
 
     frame = frame[tickers].apply(pd.to_numeric, errors="coerce")
@@ -227,15 +234,44 @@ def _yf_download(
         kwargs["period"] = "5y"
 
     symbol = tickers if len(tickers) > 1 else tickers[0]
-    data = yf.download(symbol, **kwargs)
+    try:
+        data = yf.download(symbol, **kwargs)
+    except Exception as exc:  # network / HTTP / parsing failures inside yfinance
+        log_event(
+            logger,
+            logging.ERROR,
+            "provider_error",
+            kind="provider",
+            provider="yfinance",
+            tickers=tickers,
+            error=f"{type(exc).__name__}: {exc}",
+        )
+        raise ProviderError(f"Yahoo Finance request failed for {tickers}: {exc}") from exc
 
     if data is None or data.empty:
         frames = []
+        failures: list[str] = []
         for t in tickers:
-            piece = yf.download(t, **{k: v for k, v in kwargs.items() if k != "group_by"})
+            try:
+                piece = yf.download(t, **{k: v for k, v in kwargs.items() if k != "group_by"})
+            except Exception as exc:
+                failures.append(f"{t}: {type(exc).__name__}: {exc}")
+                continue
             s = _extract_close_series(piece, t)
             if s is not None:
                 frames.append(s)
+        if failures:
+            log_event(
+                logger,
+                logging.ERROR,
+                "provider_error",
+                kind="provider",
+                provider="yfinance",
+                tickers=tickers,
+                errors=failures,
+            )
+            if len(failures) == len(tickers):
+                raise ProviderError(f"Yahoo Finance request failed for {tickers}: {failures[-1]}")
         if not frames:
             return pd.DataFrame()
         data = pd.concat(frames, axis=1)
@@ -309,6 +345,7 @@ def fetch_market_data(
             return cached
 
     errors: list[str] = []
+    provider_failures: list[str] = []
 
     if use_dates and mode == "research":
         try:
@@ -322,6 +359,8 @@ def fetch_market_data(
             errors.append(f"{start}/{end}/{interval}: empty")
         except Exception as exc:
             errors.append(f"{start}/{end}: {exc}")
+            if isinstance(exc, ProviderError):
+                provider_failures.append(str(exc))
 
         # Fall back: download long period then slice
         for per in (period or "5y", "5y", "max"):
@@ -343,6 +382,8 @@ def fetch_market_data(
                 return _slice_window(frame, start, end)
             except Exception as exc:
                 errors.append(f"{per}: {exc}")
+                if isinstance(exc, ProviderError):
+                    provider_failures.append(str(exc))
 
     attempts: list[tuple[str | None, str]] = [(period, interval)]
     if mode == "live":
@@ -380,6 +421,8 @@ def fetch_market_data(
             return frame
         except Exception as exc:
             errors.append(f"{per}/{itv}: {exc}")
+            if isinstance(exc, ProviderError):
+                provider_failures.append(str(exc))
             continue
 
     # Any research cache for these tickers can still power the desk
@@ -397,10 +440,34 @@ def fetch_market_data(
 
     label = f"{start}→{end}" if use_dates else f"{period}/{interval}"
     detail = "; ".join(errors[-4:]) if errors else "unknown"
-    raise ValueError(
-        f"yfinance returned no data for {tickers} ({label}). "
-        f"Tried fallbacks. Last errors: {detail}. "
-        "If you are offline, run a research backtest once to populate data/cache/."
+    if provider_failures:
+        log_event(
+            logger,
+            logging.ERROR,
+            "market_data_provider_unavailable",
+            kind="provider",
+            tickers=tickers,
+            window=label,
+            errors=provider_failures[-3:],
+        )
+        raise ProviderError(
+            f"Could not reach the market data provider (Yahoo Finance) for {tickers} ({label}) "
+            f"and no cached data covers it. Last error: {provider_failures[-1]}"
+        )
+    log_event(
+        logger,
+        logging.WARNING,
+        "market_data_unavailable",
+        kind="data_availability",
+        tickers=tickers,
+        window=label,
+        attempts=errors[-4:],
+    )
+    raise NoMarketDataError(
+        f"yfinance returned no data for {tickers} ({label}). The symbols may be invalid or "
+        "delisted, or have no trading history in this window; if every symbol fails, check "
+        f"network access to Yahoo Finance. Tried fallbacks. Last errors: {detail}.",
+        tickers=tickers,
     )
 
 
@@ -586,22 +653,65 @@ def fetch_research_ohlc(
     if use_cache:
         cached = _try_read_ohlc_cache(tickers, period, interval, provider, start, end)
         if cached is not None and "Close" in cached:
-            return cached
+            return _drop_unpriced_columns(cached, tickers)
 
-    if use_dates:
-        data = _yf_download(tickers, interval=interval, start=start, end=end)
-    else:
-        data = _yf_download(tickers, period=period, interval=interval)
+    try:
+        if use_dates:
+            data = _yf_download(tickers, interval=interval, start=start, end=end)
+        else:
+            data = _yf_download(tickers, period=period, interval=interval)
+    except ProviderError:
+        # Fall through to the Close-only path, which can still use the cache.
+        data = None
 
     if data is None or (hasattr(data, "empty") and data.empty):
         close = fetch_research_prices(
             tickers, period=period, use_cache=use_cache, start=start, end=end
         )
-        return {"Close": close}
+        return _drop_unpriced_columns({"Close": close}, tickers)
 
-    panels = _panels_from_download(data, tickers)
+    panels = _drop_unpriced_columns(_panels_from_download(data, tickers), tickers)
     if start or end:
         panels = {k: _slice_window(v, start, end) for k, v in panels.items()}
     if use_cache and "Close" in panels:
         _write_ohlc_cache(panels, list(panels["Close"].columns), period, interval, provider, start, end)
     return panels
+
+
+def _drop_unpriced_columns(
+    panels: dict[str, pd.DataFrame], requested: list[str]
+) -> dict[str, pd.DataFrame]:
+    """Remove tickers with no valid Close at all (invalid / delisted / no history).
+
+    A multi-ticker download returns an all-NaN column for a symbol the
+    provider does not know; leaving it in makes the backtest treat it as a
+    tradable name. Coverage reporting (``src.data.coverage``) explains the
+    omission to the user.
+    """
+    close = panels["Close"]
+    priced = [c for c in close.columns if close[c].notna().any()]
+    if not priced:
+        log_event(
+            logger,
+            logging.WARNING,
+            "market_data_unavailable",
+            kind="data_availability",
+            tickers=requested,
+        )
+        raise NoMarketDataError(
+            f"No price data for any of {requested}. The symbols may be invalid or delisted, "
+            "or have no trading history in the selected window.",
+            tickers=requested,
+        )
+    if len(priced) == len(close.columns):
+        return panels
+    dropped = [c for c in close.columns if c not in priced]
+    log_event(
+        logger,
+        logging.WARNING,
+        "tickers_without_data_dropped",
+        kind="data_availability",
+        dropped=dropped,
+        kept=priced,
+    )
+    return {field: frame.reindex(columns=priced) for field, frame in panels.items()}

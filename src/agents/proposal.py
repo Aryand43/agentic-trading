@@ -20,6 +20,8 @@ ALLOWED_TEMPLATES = (
     "bollinger_squeeze",
     "reversal",
     "momentum_skip",
+    "ts_momentum_vol",
+    "zscore_mean_reversion",
     "buy_and_hold",
     "sma_cross",
     "rsi_mean_reversion",

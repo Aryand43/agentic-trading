@@ -12,10 +12,19 @@ export type PipelineResult = {
   horizons: string[]
   signals: Record<string, Record<string, number>>
   conviction: Record<string, number>
+  /** Per-ticker sizing inputs. NOT on the same scale as the portfolio/target
+   *  figures below — see `volatility_basis`. */
   volatilities: Record<string, number>
+  /** Per-bar (daily). */
   portfolio_volatility: number
   target_volatility: number
   weights: Record<string, number>
+  portfolio_volatility_annualized?: number
+  target_volatility_annualized?: number
+  volatility_basis?: string
+  gross_exposure?: number
+  net_exposure?: number
+  leverage_capped?: boolean
 }
 
 export type EquityPoint = {
@@ -44,6 +53,13 @@ export type WindowInfo = {
   end: string
   n_days: number
   period_used?: string | null
+  /** Bars of history signals consume before the book can trade. */
+  warmup_days?: number | null
+  effective_start?: string | null
+  n_effective_days?: number | null
+  /** First bar fetched. Earlier than `start` when warm-up history was pre-loaded. */
+  history_start?: string | null
+  warmup_prefetched?: boolean
 }
 
 export type SplitWindow = {
@@ -57,6 +73,43 @@ export type ResearchWindows = {
   train?: SplitWindow | null
   val?: SplitWindow | null
   test?: SplitWindow | null
+}
+
+/** One constituent of an ensemble signal. */
+export type StrategyComponent = {
+  strategy_id: string
+  strategy_name?: string
+  strategy_version?: string
+  weight: number
+  score: number
+  status: string
+  contribution?: number
+  detail?: string | null
+}
+
+/** How the engine turned a signal into a position size. */
+export type TradeSizing = {
+  method?: string
+  conviction?: number | null
+  horizons_used?: string[]
+  volatility?: number
+  raw_weight?: number
+  max_position?: number
+  position_cap_binding?: boolean
+  gross_exposure?: number
+  gross_scale?: number
+  vol_target_applied?: boolean
+  portfolio_volatility?: number | null
+  target_volatility?: number | null
+  vol_scale?: number
+  leverage_capped?: boolean
+  ticker_weight?: number
+  sleeve_weight?: number
+  sleeve_share_of_ticker?: number | null
+  equity_at_signal?: number
+  notional?: number
+  quantity?: number
+  n_tickers?: number
 }
 
 export type TradeAuditRow = {
@@ -82,6 +135,28 @@ export type TradeAuditRow = {
   return?: number | null
   portfolio_weight?: number
   price_source?: string
+  strategy_id?: string | null
+  strategy_name?: string | null
+  strategy_version?: string | null
+  strategy_params?: Record<string, unknown>
+  aggregation_rule?: string | null
+  components?: StrategyComponent[]
+  signal_diagnostics?: Record<string, number>
+  conviction?: number | null
+  sizing?: TradeSizing
+  take_profit_pct?: number | null
+  stop_loss_pct?: number | null
+  signal_lag_bars?: number | null
+  holding_bars?: number | null
+  planned_exit_date?: string | null
+  bars_held?: number | null
+  entry_price_source?: string | null
+  exit_price_source?: string | null
+  exit_decision_date?: string | null
+  exit_note?: string | null
+  net_return?: number | null
+  rejection_reason?: string | null
+  config_version?: string | null
 }
 
 export type SignalEventRow = {
@@ -92,6 +167,50 @@ export type SignalEventRow = {
   signal_side: string
   conviction?: number | null
   weight?: number | null
+  status?: string | null
+  strategy_id?: string | null
+  strategy_name?: string | null
+  strategy_version?: string | null
+  aggregation_rule?: string | null
+  components?: StrategyComponent[]
+  diagnostics?: Record<string, number>
+  bars_available?: number | null
+  min_history?: number | null
+  detail?: string | null
+  trade_id?: string | null
+}
+
+export type TickerCoverageRow = {
+  ticker: string
+  status: string
+  first_date?: string | null
+  last_date?: string | null
+  n_bars: number
+  n_panel_bars: number
+  message: string
+}
+
+export type BacktestDiagnostics = {
+  exit_reason_counts: Record<string, number>
+  rejection_reason_counts: Record<string, number>
+  exit_reasons_by_half: Record<string, Record<string, number>>
+  half_split_date?: string | null
+  signal_status_counts: Record<string, number>
+  suppressed_by_ticker: Record<string, Record<string, number>>
+  first_priced_date_by_ticker: Record<string, string | null>
+  first_signal_date_by_ticker: Record<string, string>
+  warmup_bars?: number | null
+  warmup_requested?: number | null
+  per_ticker_warmup?: boolean | null
+  integrity_ok?: boolean | null
+  integrity_errors: string[]
+}
+
+export type HorizonStrategyInfo = {
+  strategy_id: string
+  strategy_name: string
+  strategy_version: string
+  min_history: number
 }
 
 export type RiskComparisonRow = {
@@ -134,6 +253,23 @@ export type BacktestRequest = {
   rebalance_every?: number | null
   cost_bps?: number | null
   slippage_bps?: number | null
+  horizons?: string[] | null
+  horizon_params?: Record<string, HorizonParamsRequest> | null
+  strategies?: Record<string, StrategySelection[]> | null
+  warmup_bars?: number | null
+  warmup_prefetch?: boolean | null
+}
+
+export type HorizonParamsRequest = {
+  take_profit_pct: number
+  stop_loss_pct: number
+  max_holding_bars?: number | null
+}
+
+export type StrategySelection = {
+  strategy_id: string
+  weight?: number
+  params?: Record<string, number>
 }
 
 export type BacktestResult = {
@@ -158,8 +294,13 @@ export type BacktestResult = {
   signal_events?: SignalEventRow[]
   signal_events_truncated?: boolean
   position_history?: PositionPoint[]
+  position_history_downsampled?: boolean
   risk_comparison?: RiskComparisonRow[]
   artifact_paths?: Record<string, string>
+  data_coverage?: TickerCoverageRow[]
+  warnings?: string[]
+  diagnostics?: BacktestDiagnostics | null
+  strategies?: Record<string, HorizonStrategyInfo>
 }
 
 export type AgentRequest = {
@@ -211,11 +352,104 @@ export type AgentResult = {
   best_test_utility?: number
   iterations: AgentIteration[]
   leaderboard?: LeaderboardRow[]
-  utility_curve?: { iteration: number; utility: number; name?: string }[]
+  utility_curve?: { iteration: number; utility: number; name?: string; template?: string }[]
   catalog_path?: string
+  n_iterations_requested?: number
+  /** Seeded baseline runs included on top of the requested iterations. */
+  n_seeded?: number
 }
 
+/** Fallback only. The live list comes from GET /api/meta. */
 export const HORIZONS = ['1d', '3d', '5d', '10d', '15d', '1m', '3m'] as const
 
-export const NASDAQ_SAMPLE =
-  'AAPL, MSFT, NVDA, AMZN, GOOGL, META'
+export type FieldKind = 'number' | 'percent' | 'integer' | 'select' | 'bool' | 'text'
+
+export type FieldSpec = {
+  name: string
+  label: string
+  kind: FieldKind
+  default: number | string | boolean | null
+  minimum?: number | null
+  maximum?: number | null
+  step?: number | null
+  unit?: string | null
+  choices: string[]
+  help: string
+  modes: RunMode[]
+}
+
+/** What this build of the backend can actually do. Controls are rendered from
+ *  this, so a knob can never drift out of sync with the engine behind it. */
+export type DeskMeta = {
+  version: string
+  horizons: string[]
+  baselines: string[]
+  side_modes: string[]
+  periods: string[]
+  default_tickers: Record<string, string[]>
+  universe: string[]
+  limits: Record<string, number>
+  fields: FieldSpec[]
+  llm_enabled: boolean
+  strategies?: StrategyMeta[]
+  horizon_defaults?: HorizonDefault[]
+  exit_reasons?: LabelInfo[]
+  signal_statuses?: LabelInfo[]
+  timing_notes?: string
+}
+
+export type StrategyParamSpec = {
+  default: number
+  minimum: number
+  maximum: number
+  integer: boolean
+  description: string
+}
+
+export type StrategyMeta = {
+  strategy_id: string
+  name: string
+  family: string
+  version: string
+  description: string
+  rule: string
+  min_history: number
+  recommended_horizons: string[]
+  params: Record<string, number>
+  param_specs: Record<string, StrategyParamSpec>
+}
+
+export type HorizonDefault = {
+  horizon: string
+  holding_bars: number
+  take_profit_pct: number
+  stop_loss_pct: number
+  strategy_id: string
+  strategy_name: string
+  min_history: number
+}
+
+export type LabelInfo = {
+  id: string
+  label: string
+  description: string
+  category?: string | null
+}
+
+export type TradesResult = {
+  run_id: string
+  trades: TradeAuditRow[]
+}
+
+export type AuditResult = {
+  run_id: string
+  trading_rules?: Record<string, unknown>
+  trades: TradeAuditRow[]
+  signal_events: SignalEventRow[]
+  artifact_paths?: Record<string, string>
+}
+
+export type RiskAuditResult = {
+  run_id: string
+  risk_comparison: RiskComparisonRow[]
+}

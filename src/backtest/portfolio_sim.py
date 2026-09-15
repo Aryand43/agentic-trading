@@ -8,6 +8,7 @@ on rolling daily history to produce an equity curve from initial capital
 from __future__ import annotations
 
 from dataclasses import dataclass, field
+from typing import Any
 
 import pandas as pd
 
@@ -46,11 +47,15 @@ def run_portfolio_backtest(
     stop_loss_pct: float | None = None,
     side_mode: str | None = None,
     slippage_bps: float | None = None,
+    horizon_rules: dict[str, Any] | None = None,
+    strategy_assignments: dict[str, Any] | None = None,
+    per_ticker_warmup: bool | None = None,
+    evaluation_start: str | None = None,
 ) -> PortfolioSimResult:
     """Rebalance a multi-horizon risk-aware portfolio over daily history."""
     prices = prices.sort_index().astype(float)
     horizons = horizons or list(HORIZONS)
-    overrides = {
+    overrides: dict[str, Any] = {
         "horizons": list(horizons),
         "initial_capital": float(
             initial_capital if initial_capital is not None else RESEARCH["initial_capital"]
@@ -73,10 +78,17 @@ def run_portfolio_backtest(
         overrides["side_mode"] = side_mode
     if slippage_bps is not None:
         overrides["slippage_bps"] = slippage_bps
+    if horizon_rules is not None:
+        overrides["horizon_rules"] = horizon_rules
+    if strategy_assignments is not None:
+        overrides["strategy_assignments"] = strategy_assignments
+    if per_ticker_warmup is not None:
+        overrides["per_ticker_warmup"] = per_ticker_warmup
 
-    rules = trading_rules or default_trading_rules(**overrides)
-    if trading_rules is not None:
-        rules = trading_rules.model_copy(update=overrides)
+    if trading_rules is None:
+        rules = default_trading_rules(**overrides)
+    else:
+        rules = trading_rules.with_overrides(**overrides)
 
     ex = simulate(
         prices,
@@ -88,6 +100,7 @@ def run_portfolio_backtest(
         run_id=run_id,
         label=label,
         write_artifacts=write_artifacts,
+        evaluation_start=evaluation_start,
     )
     base = result_from_execution(ex, prices, label=label)
     return PortfolioSimResult(
