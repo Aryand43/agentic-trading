@@ -56,7 +56,7 @@ Segments and risk rows with fewer than **120 trading days** are flagged `low_sam
 
 ## Train / validation / test
 
-Chronological splits in `src/backtest/splits.py` (defaults ≈ 756 / 126 / 15 trading days ending at `as_of`). The control-panel backtest reports the full selected window; the agent loop scores proposals on the test split.
+Chronological splits in `src/backtest/splits.py` (defaults ≈ 756 / 126 / 15 trading days ending at `as_of`). The control-panel backtest reports the full selected window; the agent loop selects proposals on the validation split and reports test once, for the validation winner.
 
 ## Agent loop
 
@@ -65,7 +65,8 @@ Chronological splits in `src/backtest/splits.py` (defaults ≈ 756 / 126 / 15 tr
 - Default `n_iterations=2` with `seed_baselines=True` runs **2 baseline slots + 2 discovery** backtests.
 - Each discovery proposal is validated against `AgentProposal` (bounded TP/SL, lookbacks, sizing, risk method), then **backtested before it is logged**.
 - LLM (optional `OPENAI_API_KEY`) must return JSON; parse failures fall back to heuristic mutation. No LangChain.
-- Ranking uses **test utility**, not Sharpe.
+- Ranking, stagnation detection and `best_iteration` use **validation utility**. Test metrics are recorded per iteration but never fed back: the observation, error analysis and catalog table given to the next proposal contain train and validation numbers only, and trades that close after the validation window are dropped from the observation.
+- `best_test_sharpe` / `best_test_utility` are the test scores of the validation winner, not the best test score seen.
 
 ## Paper experiment
 

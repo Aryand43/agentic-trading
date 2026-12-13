@@ -74,6 +74,7 @@ class IterationArtifact:
     report_path: str | None = None
     code_hash: str = ""
     utility: float = 0.0
+    val_utility: float = 0.0
     performance: dict[str, Any] = field(default_factory=dict)
 
 
@@ -84,6 +85,7 @@ class AgentRunSummary:
     best_iteration: int = 0
     best_test_sharpe: float = float("-inf")
     best_test_utility: float = float("-inf")
+    best_val_utility: float = float("-inf")
     run_dir: str = ""
     windows: dict[str, Any] = field(default_factory=dict)
     leaderboard: list[dict[str, Any]] = field(default_factory=list)
@@ -287,34 +289,44 @@ def _pick_complementary_template(current: str, insights: str, rng: np.random.Gen
     return str(rng.choice(options)) if options else current
 
 
-def _heuristic_insights(perf: dict, train: dict, val: dict, test: dict) -> str:
-    ts = perf.get("test_summary") or {}
+def _heuristic_insights(perf: dict, train: dict, val: dict) -> str:
+    """Feedback for the next proposal. Uses train and validation only.
+
+    Test metrics and full-window regime segments are deliberately excluded so
+    the held-out window never influences what the agent proposes next.
+    """
     lines = [
-        f"Train util~{train.get('utility', 0):.3f}, Val util~{val.get('utility', 0):.3f}, "
-        f"Test util={ts.get('utility', test.get('utility', 0)):.3f}.",
-        f"Test signal-hit={ts.get('signal_hit_rate', 0):.2%}, ARR={ts.get('annualized_return', 0):.2%}, "
-        f"Sharpe={ts.get('sharpe', 0):.3f}, MaxDD={ts.get('max_drawdown', 0):.2%}.",
+        f"Train util~{train.get('utility', 0):.3f}, Val util={val.get('utility', 0):.3f}.",
+        f"Val signal-hit={val.get('signal_hit_rate', 0):.2%}, "
+        f"ARR={val.get('annualized_return', 0):.2%}, "
+        f"Sharpe={val.get('sharpe', 0):.3f}, MaxDD={val.get('max_drawdown', 0):.2%}.",
     ]
     ports = perf.get("portfolios") or {}
-    p4 = (ports.get("P4") or {}).get("test") or {}
-    p1 = (ports.get("P1") or {}).get("test") or {}
+    p4 = (ports.get("P4") or {}).get("val") or {}
+    p1 = (ports.get("P1") or {}).get("val") or {}
     if p4 and p1:
         lines.append(
-            f"P4 test hit={p4.get('signal_hit_rate', 0):.2%} vs P1 hit={p1.get('signal_hit_rate', 0):.2%} "
+            f"P4 val hit={p4.get('signal_hit_rate', 0):.2%} vs P1 hit={p1.get('signal_hit_rate', 0):.2%} "
             f"(concentrated books)."
         )
-    regime = (perf.get("segments") or {}).get("regime") or {}
-    bull = regime.get("bull") or {}
-    bear = regime.get("bear") or {}
-    if bull or bear:
-        lines.append(
-            f"Bull Sharpe={bull.get('sharpe', 0):.3f}; Bear Sharpe={bear.get('sharpe', 0):.3f}."
-        )
-        if (bear.get("sharpe") or 0) < 0 and (bull.get("sharpe") or 0) > 0:
-            lines.append("Bull-biased: next strategy should add defensiveness or short-side quality.")
-    if (ts.get("utility") or 0) < 0.45:
+    if (val.get("utility") or 0) < 0.45:
         lines.append("Low overall utility — diversify entry principle or tighten selection (P3/P4).")
     return " ".join(lines)
+
+
+def _trades_before(trades: list, cutoff: pd.Timestamp) -> list:
+    """Trades that closed on or before ``cutoff`` (drops held-out-window trades)."""
+    kept = []
+    for t in trades:
+        exit_date = t.get("exit_date") if isinstance(t, dict) else getattr(t, "exit_date", None)
+        if exit_date is None:
+            continue
+        try:
+            if pd.Timestamp(exit_date) <= cutoff:
+                kept.append(t)
+        except (ValueError, TypeError):
+            continue
+    return kept
 
 
 def materialize_signal(hypothesis: Hypothesis) -> SignalFn:
@@ -327,6 +339,17 @@ def materialize_signal(hypothesis: Hypothesis) -> SignalFn:
     if not np.isfinite(val) or val < -1.01 or val > 1.01:
         raise ValueError(f"Signal production out of range: {val}")
     return fn
+
+
+def _proposal_params(template: str, params: dict[str, float] | None) -> dict[str, float]:
+    """Template defaults overlaid with known proposed params, clipped to bounds.
+
+    LLM proposals often invent parameter names; unknown keys are dropped and
+    missing ones fall back to defaults so the signal can always be built.
+    """
+    spec = TEMPLATES[template]
+    known = {k: float(v) for k, v in (params or {}).items() if k in spec["params"]}
+    return clip_params_to_bounds(template, {**spec["params"], **known}, spec["bounds"])
 
 
 def _code_hash(hypothesis: Hypothesis) -> str:
@@ -439,13 +462,21 @@ def run_horizon_agent(
                             "You are a quant researcher. Reply with JSON only matching "
                             '{"template": one of '
                             + json.dumps(sorted(MUTATABLE))
-                            + ', "params": {}, "take_profit_pct": number, '
+                            + ', "params": {name: number}, "take_profit_pct": number, '
                             '"stop_loss_pct": number, "rebalance_every": int, '
                             '"max_position": number, "gross_exposure": number, '
                             '"target_volatility": number, "risk_method": '
                             '"historical_std"|"historical_var"|"ewma_cornish_fisher", '
                             '"description": string}. Stay inside safe ranges. '
-                            "Do not propose live trading. Propose a NEW non-duplicate idea.",
+                            "Do not propose live trading. Propose a NEW non-duplicate idea. "
+                            "params must use ONLY the chosen template's parameter names, "
+                            "each within [min, max]: "
+                            + json.dumps(
+                                {
+                                    t: {k: list(b) for k, b in TEMPLATES[t]["bounds"].items()}
+                                    for t in sorted(MUTATABLE)
+                                }
+                            ),
                             f"Horizon={horizon}\n\n## Structured observation\n{obs_txt}\n\n"
                             f"## Catalog\n{catalog_txt}\n\nError analysis:\n{insights}",
                         )
@@ -459,11 +490,7 @@ def run_horizon_agent(
                             bounds = TEMPLATES.get(parsed.get("template") or tmpl, {}).get("bounds")
                             proposal = validate_proposal(parsed, template_bounds=bounds)
                             tmpl = proposal.template if proposal.template in MUTATABLE else tmpl
-                            prm = clip_params_to_bounds(
-                                tmpl,
-                                proposal.params or dict(TEMPLATES[tmpl]["params"]),
-                                TEMPLATES[tmpl]["bounds"],
-                            )
+                            prm = _proposal_params(tmpl, proposal.params)
                             exec_kwargs.update(default_rules_from_proposal(proposal))
                             source = "llm"
                         except (ValueError, TypeError):
@@ -612,19 +639,25 @@ def run_horizon_agent(
         train_m = _p1_metrics(perf, "train")
         val_m = _p1_metrics(perf, "val")
         test_m = _p1_metrics(perf, "test")
+        # Held-out test utility: recorded for the final report, never fed back.
         util = float((perf.get("test_summary") or {}).get("utility") or test_m.get("utility") or 0.0)
+        # Validation utility drives selection, stagnation and the next proposal.
+        val_util = float(val_m.get("utility") or 0.0)
+        val_end = pd.Timestamp(splits.val.index[-1])
         last_observation = build_observation(
-            test_metrics=test_m,
             train_metrics=train_m,
             val_metrics=val_m,
-            trades=list(getattr(full_res, "trades", None) or getattr(train_res, "trades", None) or []),
+            trades=_trades_before(
+                list(getattr(full_res, "trades", None) or getattr(train_res, "trades", None) or []),
+                val_end,
+            ),
             trading_rules=getattr(full_res, "trading_rules", None) or exec_kwargs,
             prior=[
                 {
                     "iteration": a.iteration,
                     "template": a.hypothesis.template,
                     "params": a.hypothesis.params,
-                    "utility": a.utility,
+                    "val_utility": a.val_utility,
                 }
                 for a in summary.iterations[-5:]
             ],
@@ -634,17 +667,17 @@ def run_horizon_agent(
         iter_dir.mkdir(exist_ok=True)
         perf_path = write_performance_report(perf, iter_dir, stem="performance")
 
-        insights = _heuristic_insights(perf, train_m, val_m, test_m)
+        insights = _heuristic_insights(perf, train_m, val_m)
         if use_llm:
             llm_ins = llm_chat(
                 "You perform error analysis on a trading strategy performance report. "
                 "List strengths, weaknesses, and a concrete next-strategy principle. 4-6 sentences.",
                 json.dumps(
                     {
-                        "performance_summary": perf.get("test_summary"),
+                        "validation_summary": val_m,
                         "strategy": perf.get("strategy"),
-                        "portfolios_test": {
-                            k: (v or {}).get("test")
+                        "portfolios_val": {
+                            k: (v or {}).get("val")
                             for k, v in (perf.get("portfolios") or {}).items()
                         },
                         "catalog": catalog_summary_table(horizon, limit=20),
@@ -668,7 +701,10 @@ def run_horizon_agent(
             )
         )
         (iter_dir / "metrics.json").write_text(
-            json.dumps({"train": train_m, "val": val_m, "test": test_m, "utility": util}, indent=2)
+            json.dumps(
+                {"train": train_m, "val": val_m, "test": test_m, "utility": util, "val_utility": val_util},
+                indent=2,
+            )
         )
         (iter_dir / "insights.txt").write_text(insights)
         (iter_dir / "code_hash.txt").write_text(ch)
@@ -685,6 +721,10 @@ def run_horizon_agent(
                 "principle": meta.get("principle") or hyp.description[:200],
                 "code_hash": ch,
                 "horizon": horizon,
+                "val_utility": val_util,
+                "val_hit": float(val_m.get("signal_hit_rate") or 0),
+                "val_arr": float(val_m.get("annualized_return") or 0),
+                "val_sharpe": float(val_m.get("sharpe") or 0),
                 "test_utility": util,
                 "test_hit": float((perf.get("test_summary") or {}).get("signal_hit_rate") or 0),
                 "test_arr": float((perf.get("test_summary") or {}).get("annualized_return") or 0),
@@ -703,28 +743,36 @@ def run_horizon_agent(
             report_path=str(perf_path),
             code_hash=ch,
             utility=util,
+            val_utility=val_util,
             performance=perf,
         )
         summary.iterations.append(art)
 
         utility_curve.append(
-            {"iteration": i, "name": hyp.name, "utility": util, "template": hyp.template}
+            {
+                "iteration": i,
+                "name": hyp.name,
+                "utility": val_util,
+                "split": "val",
+                "template": hyp.template,
+            }
         )
 
         if len(utility_curve) >= 2:
-            if util <= utility_curve[-2]["utility"] + 1e-4:
+            if val_util <= utility_curve[-2]["utility"] + 1e-4:
                 stagnant += 1
             else:
                 stagnant = 0
 
-        test_sharpe = float(test_m.get("sharpe") or float("-inf"))
-        if util > summary.best_test_utility:
-            summary.best_test_utility = util
+        # Select on validation. The test numbers reported for the run are those
+        # of the validation winner, not the best test score seen.
+        if val_util > summary.best_val_utility:
+            summary.best_val_utility = val_util
             summary.best_iteration = i
-        if test_sharpe > summary.best_test_sharpe:
-            summary.best_test_sharpe = test_sharpe
+            summary.best_test_utility = util
+            summary.best_test_sharpe = float(test_m.get("sharpe") or 0.0)
 
-    # Leaderboard across this run + sort by utility
+    # Leaderboard across this run, ranked by validation utility
     ranked = sorted(
         [
             {
@@ -732,6 +780,8 @@ def run_horizon_agent(
                 "name": a.hypothesis.name,
                 "template": a.hypothesis.template,
                 "params": a.hypothesis.params,
+                "val_utility": a.val_utility,
+                "val_sharpe": a.val_metrics.get("sharpe"),
                 "test_utility": a.utility,
                 "test_sharpe": a.test_metrics.get("sharpe"),
                 "test_hit": a.test_metrics.get("signal_hit_rate") or a.test_metrics.get("hit_rate"),
@@ -739,7 +789,7 @@ def run_horizon_agent(
             }
             for a in summary.iterations
         ],
-        key=lambda r: r.get("test_utility") or -999,
+        key=lambda r: r.get("val_utility") if r.get("val_utility") is not None else -999,
         reverse=True,
     )
     summary.leaderboard = ranked
@@ -752,7 +802,11 @@ def run_horizon_agent(
             {
                 "horizon": summary.horizon,
                 "windows": summary.windows,
+                "selection_split": "val",
                 "best_iteration": summary.best_iteration,
+                "best_val_utility": summary.best_val_utility
+                if summary.best_val_utility != float("-inf")
+                else None,
                 "best_test_sharpe": summary.best_test_sharpe
                 if summary.best_test_sharpe != float("-inf")
                 else None,
@@ -772,6 +826,7 @@ def run_horizon_agent(
                         "val_sharpe": a.val_metrics.get("sharpe"),
                         "test_sharpe": a.test_metrics.get("sharpe"),
                         "utility": a.utility,
+                        "val_utility": a.val_utility,
                         "insights": a.insights,
                         "code_hash": a.code_hash,
                         "report_path": a.report_path,

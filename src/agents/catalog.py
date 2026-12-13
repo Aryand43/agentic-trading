@@ -55,14 +55,23 @@ def append_catalog_entry(entry: dict[str, Any], horizon: str | None = None) -> N
         f.write(json.dumps(row, default=str) + "\n")
 
 
+def _fmt(value: Any, spec: str) -> str:
+    """Rows logged before validation scoring have no val fields; show n/a."""
+    return format(value, spec) if value is not None else "n/a"
+
+
 def catalog_summary_table(horizon: str | None = None, limit: int = 40) -> str:
-    """Plain-text table of principles for LLM dual-report prompting."""
+    """Plain-text table of principles for LLM dual-report prompting.
+
+    Shows validation scores only: this text is fed back to the proposer, so
+    held-out test results must not appear in it.
+    """
     rows = load_catalog(horizon)
     if not rows:
         return "(empty catalog — no strategies tested yet)"
     # newest last for append order; show unique hashes, max limit
     seen = set()
-    lines = ["name | family | principle | test_utility | hit | ARR"]
+    lines = ["name | family | principle | val_utility | val_hit | val_ARR"]
     for r in rows:
         h = r.get("code_hash") or ""
         if h in seen:
@@ -71,9 +80,9 @@ def catalog_summary_table(horizon: str | None = None, limit: int = 40) -> str:
         lines.append(
             f"{r.get('name', '?')} | {r.get('family', r.get('template', ''))} | "
             f"{(r.get('principle') or '')[:80]} | "
-            f"{r.get('test_utility', 0):.3f} | "
-            f"{r.get('test_hit', 0):.2%} | "
-            f"{r.get('test_arr', 0):.2%}"
+            f"{_fmt(r.get('val_utility'), '.3f')} | "
+            f"{_fmt(r.get('val_hit'), '.2%')} | "
+            f"{_fmt(r.get('val_arr'), '.2%')}"
         )
         if len(lines) > limit:
             break

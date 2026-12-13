@@ -696,6 +696,9 @@ def run_agent(request: AgentRequest) -> AgentResponse:
             iteration=int(r.get("iteration") or 0),
             name=str(r.get("name") or ""),
             template=str(r.get("template") or ""),
+            val_utility=(
+                float(r["val_utility"]) if r.get("val_utility") is not None else None
+            ),
             test_utility=(
                 float(r["test_utility"]) if r.get("test_utility") is not None else None
             ),

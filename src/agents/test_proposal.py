@@ -34,6 +34,18 @@ class TestAgentProposal(unittest.TestCase):
         self.assertEqual(prop.template, "reversal")
         self.assertEqual(prop.take_profit_pct, 0.06)
 
+    def test_invented_param_names_still_build(self):
+        from src.agents.horizon_agent import Hypothesis, _proposal_params, materialize_signal
+
+        parsed = parse_llm_proposal(
+            '```json\n{"template": "momentum_skip", '
+            '"params": {"lookback_period": 14, "skip": 99}}\n```'
+        )
+        prop = validate_proposal(parsed)
+        params = _proposal_params(prop.template, prop.params)
+        self.assertEqual(params, {"form": 63.0, "skip": 42.0})
+        materialize_signal(Hypothesis(0, "", "momentum_skip", params, source="llm", name="t"))
+
 
 if __name__ == "__main__":
     unittest.main()

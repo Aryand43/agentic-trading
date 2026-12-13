@@ -128,7 +128,6 @@ def default_rules_from_proposal(proposal: AgentProposal) -> dict[str, Any]:
 
 def build_observation(
     *,
-    test_metrics: dict[str, Any],
     train_metrics: dict[str, Any],
     val_metrics: dict[str, Any],
     trades: list | None = None,
@@ -156,9 +155,8 @@ def build_observation(
     return {
         "train_metrics": train_metrics,
         "val_metrics": val_metrics,
-        "test_metrics": test_metrics,
-        "drawdown": test_metrics.get("max_drawdown"),
-        "turnover": test_metrics.get("turnover"),
+        "drawdown": val_metrics.get("max_drawdown"),
+        "turnover": val_metrics.get("turnover"),
         "var_breach_rate": var_breach_rate,
         "trade_stats": {
             "n_trades": len(trade_list),

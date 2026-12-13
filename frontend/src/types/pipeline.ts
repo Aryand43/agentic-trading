@@ -335,6 +335,7 @@ export type LeaderboardRow = {
   iteration: number
   name: string
   template: string
+  val_utility?: number | null
   test_utility: number | null
   test_sharpe: number | null
   test_hit: number | null

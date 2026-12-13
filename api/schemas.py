@@ -484,6 +484,7 @@ class LeaderboardRow(BaseModel):
     iteration: int
     name: str = ""
     template: str = ""
+    val_utility: float | None = None
     test_utility: float | None = None
     test_sharpe: float | None = None
     test_hit: float | None = None

@@ -2,6 +2,7 @@ pandas
 numpy
 scipy
 pydantic
+python-dotenv
 yfinance
 pytest
 pytest-asyncio

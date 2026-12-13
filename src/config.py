@@ -2,7 +2,12 @@
 
 from pathlib import Path
 
+from dotenv import load_dotenv
+
 ROOT = Path(__file__).resolve().parents[1]
+
+# Pick up local secrets (e.g. OPENAI_API_KEY) from ROOT/.env; real env vars win.
+load_dotenv(ROOT / ".env", override=False)
 
 HORIZONS = ["1d", "3d", "5d", "10d", "15d", "1m", "3m"]
 

@@ -1,7 +1,7 @@
 import { useState } from 'react'
 import { humanize, num, pct, signedPct } from '../lib/format'
 import { TONE } from '../lib/palette'
-import type { AgentResult, ResearchWindows } from '../types/pipeline'
+import type { AgentResult, LeaderboardRow, ResearchWindows } from '../types/pipeline'
 import { Callout, SegmentedControl } from './ui'
 
 type Split = 'train' | 'val' | 'test'
@@ -37,7 +37,7 @@ function WindowsStrip({ windows }: { windows?: ResearchWindows | null }) {
 export function AgentHistory({ data }: { data: AgentResult }) {
   const [split, setSplit] = useState<Split>('test')
 
-  const ranked = data.leaderboard?.length
+  const ranked: LeaderboardRow[] = data.leaderboard?.length
     ? data.leaderboard
     : [...data.iterations]
         .map((it) => ({
@@ -49,7 +49,6 @@ export function AgentHistory({ data }: { data: AgentResult }) {
           test_hit: it.test_summary?.signal_hit_rate ?? null,
           code_hash: it.code_hash,
         }))
-        .sort((a, b) => (b.test_utility ?? -999) - (a.test_utility ?? -999))
 
   const curve = data.utility_curve ?? []
   const maxUtility = Math.max(0.001, ...curve.map((p) => p.utility ?? 0))
@@ -68,7 +67,7 @@ export function AgentHistory({ data }: { data: AgentResult }) {
           <span className="mx-2 text-line">·</span>
           test Sharpe <span className="text-ink">{num(data.best_test_sharpe, 3)}</span>
           <span className="mx-2 text-line">·</span>
-          utility <span className="text-ink">{num(data.best_test_utility, 3)}</span>
+          test utility <span className="text-ink">{num(data.best_test_utility, 3)}</span>
         </p>
         <WindowsStrip windows={data.research_windows} />
         {data.run_dir ? (
@@ -80,7 +79,7 @@ export function AgentHistory({ data }: { data: AgentResult }) {
       </div>
 
       {testDays != null && testDays < 60 ? (
-        <Callout tone="warn" title={`Ranking is decided on ${testDays} test days`}>
+        <Callout tone="warn" title={`Test scores cover only ${testDays} days`}>
           That is a short out-of-sample window — a Sharpe from it carries wide error bars. Treat the
           leaderboard as a shortlist, not a verdict.
         </Callout>
@@ -89,7 +88,7 @@ export function AgentHistory({ data }: { data: AgentResult }) {
       {ranked.length ? (
         <div>
           <h3 className="mb-2 text-[11px] font-medium uppercase tracking-wide text-muted">
-            Leaderboard — ranked by out-of-sample utility
+            Leaderboard — ranked on validation, test shown for reference
           </h3>
           <div className="overflow-x-auto">
             <table className="w-full min-w-[520px] text-left text-sm">
@@ -98,9 +97,10 @@ export function AgentHistory({ data }: { data: AgentResult }) {
                   <th scope="col" className="pb-2 pr-3 font-medium">#</th>
                   <th scope="col" className="pb-2 pr-3 font-medium">Strategy</th>
                   <th scope="col" className="pb-2 pr-3 font-medium">Template</th>
-                  <th scope="col" className="pb-2 pr-3 text-right font-medium">Utility</th>
-                  <th scope="col" className="pb-2 pr-3 text-right font-medium">Sharpe</th>
-                  <th scope="col" className="pb-2 text-right font-medium">Hit</th>
+                  <th scope="col" className="pb-2 pr-3 text-right font-medium">Val utility</th>
+                  <th scope="col" className="pb-2 pr-3 text-right font-medium">Test utility</th>
+                  <th scope="col" className="pb-2 pr-3 text-right font-medium">Test Sharpe</th>
+                  <th scope="col" className="pb-2 text-right font-medium">Test hit</th>
                 </tr>
               </thead>
               <tbody className="font-mono text-[12px] tabular-nums">
@@ -122,6 +122,7 @@ export function AgentHistory({ data }: { data: AgentResult }) {
                       ) : null}
                     </td>
                     <td className="py-2 pr-3 text-muted">{humanize(r.template)}</td>
+                    <td className="py-2 pr-3 text-right">{num(r.val_utility, 3)}</td>
                     <td className="py-2 pr-3 text-right">{num(r.test_utility, 3)}</td>
                     <td className="py-2 pr-3 text-right">{num(r.test_sharpe, 3)}</td>
                     <td className="py-2 text-right">{pct(r.test_hit)}</td>
