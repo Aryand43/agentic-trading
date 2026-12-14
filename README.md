@@ -81,9 +81,30 @@ python -m examples.run_paper_experiment
 python -m examples.run_paper_experiment --plan
 ```
 
+### Paper baselines (random search, rule-tweak, buy-and-hold)
+
+Runs the non-LLM comparators under the agent's own scoring and selection. Only
+the proposer differs (see [`docs/METHODS.md`](docs/METHODS.md#search-baselines-llm-vs-random)).
+Seeds, test periods, `--n-iterations` and the price file must match the LLM runs.
+
+```bash
+# Test periods read from the LLM runs' summary.json (stops if dates don't match)
+python -m examples.run_search_baselines --prices <close.csv> --from-llm-runs <llm run folder> \
+    --seeds 0 1 2 3 4 --n-iterations 2
+
+# Or give test-period end dates explicitly (repeat --as-of), and a fee sweep
+python -m examples.run_search_baselines --prices <close.csv> --seeds 0 1 2 3 4 \
+    --as-of 2025-06-30 --as-of 2025-12-31 --cost-bps 0 10 20
+```
+
+Without `--prices` it downloads 5y daily closes and saves the panel used as
+`prices_close.csv` next to the results. Output in `reports/paper/baselines/<stamp>/`:
+`summary.csv` (one row per method × seed × period × cost), `iterations.csv`
+(every attempt, for learning curves), `aggregate.md`, `manifest.json`.
+
 Output locations:
 - Reports: `reports/<run_id>/`
-- Paper tables: `reports/paper/`
+- Paper tables: `reports/paper/` (baselines: `reports/paper/baselines/`)
 - Agent runs: `runs/`
 - Price cache: `data/cache/`
 

@@ -72,6 +72,16 @@ Chronological splits in `src/backtest/splits.py` (defaults ≈ 756 / 126 / 15 tr
 
 `python -m examples.run_paper_experiment` runs the frozen protocol in `PAPER_PROTOCOL` (`src/config.py`): 15 NASDAQ names, `5y` daily bars, all 7 horizons, agent on **10d** only (`n_iterations=2`), **test_days=63** (longer than the 15-day Rui default so tables are usable). `--plan` asks the LLM (`gpt-4o-mini` via `OPENAI_API_KEY`) for a JSON `ExperimentSpec`; parse/validation failure falls back to the frozen spec. The LLM does not write signal code. Engines execute: multi-horizon portfolio, TA baselines, walk-forward risk comparison, segments, optional agent. Tables land in `reports/paper/<stamp>/tables/`. Historical backtest, not live trading.
 
+## Search baselines (LLM vs random)
+
+`python -m examples.run_search_baselines` (`src/paper/search_baselines.py`) runs the non-LLM comparators with the agent's budget, windows, scoring and selection. Only the proposer differs:
+
+- **random_search:** each proposal slot draws a template uniformly from the agent's proposable set and each parameter uniformly inside its bounds.
+- **rule_tweak:** greedy hill climb on the horizon's catalog rule (`sma_rsi` for 10d). The first slot is the default rule; later slots perturb the incumbent with the agent's mutation operator and replace it only on higher validation utility.
+- **buy_and_hold:** the always-long signal through the agent's P1 pipeline, plus `buy_and_hold_passive` (equal-weight buy at the last validation close, held through test, one entry and one exit cost).
+
+Every run evaluates the same fixed baseline slots as the agent, then `n_iterations` proposals; the validation winner's test score is reported. `--seeds`, `--as-of` / `--from-llm-runs`, `--n-iterations` and `--cost-bps` must match the LLM runs. `src/paper/test_search_baselines.py` checks that the scores equal `run_horizon_agent`'s for the same strategy and that scrambling the test window changes no proposal.
+
 ## Reproducibility
 
 ```bash
