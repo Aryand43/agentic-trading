@@ -42,7 +42,7 @@ import pandas as pd
 
 from examples.run_search_baselines import _fetch_prices, _git, _load_prices, _write_csv
 from src.agents.horizon_agent import run_horizon_agent
-from src.agents.llm import resolved_model
+from src.agents.llm import llm_check, resolved_model
 from src.config import PAPER_PROTOCOL, REPORTS_DIR, RESEARCH
 from src.paper.search_baselines import EvalPeriod, build_splits, code_fingerprint
 
@@ -105,6 +105,8 @@ def main() -> None:
     use_llm = not args.no_llm
     if use_llm and not os.environ.get("OPENAI_API_KEY"):
         raise SystemExit("OPENAI_API_KEY is not set. Set it, or pass --no-llm for a smoke test.")
+    if use_llm and (error := llm_check()):
+        raise SystemExit(f"LLM check failed ({error}). Fix the key or model before running.")
 
     if args.prices:
         prices = _load_prices(args.prices)
