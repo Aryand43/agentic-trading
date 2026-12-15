@@ -241,6 +241,25 @@ class TestStats(unittest.TestCase):
         self.assertLess(many["boot_ci_low"], many["mean_diff"])
         self.assertGreater(many["cluster_boot_ci_high"], many["mean_diff"])
 
+    def test_period_level_check_counts_each_period_once(self):
+        rows = []
+        diffs = {"p0": (0.10, 0.30), "p1": (0.05, 0.15), "p2": (-0.02, 0.06), "p3": (0.20, 0.00)}
+        for period, ds in diffs.items():
+            for seed, dlt in enumerate(ds):
+                for method, u in (("llm", 0.5 + dlt), ("random_search", 0.5)):
+                    r = _baseline_row(method, seed, 5, u)
+                    r["period_id"] = period
+                    rows.append(r)
+        r = compare(pd.DataFrame(rows), "llm", "random_search", metrics=["test_utility"], n_boot=500).iloc[0]
+        pm = np.array([0.20, 0.10, 0.02, 0.10])
+        half = stats.t.ppf(0.975, 3) * pm.std(ddof=1) / 2
+        self.assertEqual((r["n_pairs"], r["n_periods"]), (8, 4))
+        self.assertAlmostEqual(r["period_mean_diff"], pm.mean())
+        self.assertAlmostEqual(r["period_t_ci_low"], pm.mean() - half)
+        self.assertAlmostEqual(r["period_sign_flip_p"], 2 / 16)
+        self.assertAlmostEqual(r["period_min_attainable_p"], 0.125)
+        self.assertEqual((r["periods_won_a"], r["periods_won_b"]), (4, 0))
+
     def test_sign_flip_floor_with_five_pairs(self):
         self.assertAlmostEqual(sign_flip_p([0.1, 0.2, 0.3, 0.4, 0.5]), 2 / 32)
         out = compare(self._summary([0.6] * 5, [0.5] * 5), "llm", "random_search", metrics=["test_utility"])

@@ -2,6 +2,7 @@
 
 Pairs are matched on (test period, fee, seed). Bootstrap CIs need >= 10 pairs,
 cluster bootstrap >= 5 periods. With n pairs the exact p cannot go below 2/2^n.
+A per-period check averages seeds within each test period and tests the period means.
 """
 
 from __future__ import annotations
@@ -238,6 +239,27 @@ def cluster_bootstrap_mean_ci(
     return _percentile_ci(means, level)
 
 
+def period_level(block: pd.DataFrame, level: float = 0.95) -> dict[str, float | int]:
+    """Treat each test period as one unit: average the seeds, then test the period means."""
+    pm = block.groupby("period_id")["diff"].mean().to_numpy(dtype=float)
+    k = len(pm)
+    mean = float(pm.mean()) if k else float("nan")
+    if k > 1 and pm.std(ddof=1) > 0:
+        half = stats.t.ppf(0.5 + level / 2, k - 1) * pm.std(ddof=1) / math.sqrt(k)
+        lo, hi = mean - half, mean + half
+    else:
+        lo = hi = float("nan")
+    return {
+        "period_mean_diff": mean,
+        "period_t_ci_low": lo,
+        "period_t_ci_high": hi,
+        "period_sign_flip_p": sign_flip_p(pm),
+        "period_min_attainable_p": float(2.0 / 2 ** k) if 0 < k <= 60 else float("nan"),
+        "periods_won_a": int((pm > 1e-12).sum()),
+        "periods_won_b": int((pm < -1e-12).sum()),
+    }
+
+
 def compare(
     summary: pd.DataFrame,
     method_a: str,
@@ -304,6 +326,7 @@ def compare(
                     "wins_a": int((d > 1e-12).sum()),
                     "ties": int((np.abs(d) <= 1e-12).sum()),
                     "wins_b": int((d < -1e-12).sum()),
+                    **period_level(block, level),
                     "level": level,
                 }
             )
@@ -344,6 +367,17 @@ def comparisons_markdown(ci: pd.DataFrame) -> str:
                 f"{ci(r['boot_ci_low'], r['boot_ci_high'])} | {ci(r['cluster_boot_ci_low'], r['cluster_boot_ci_high'])} | "
                 f"{r['sign_flip_p']:.3f} | {r['min_attainable_p']:.3f} | "
                 f"{r['wins_a']} / {r['ties']} / {r['wins_b']} |"
+            )
+        lines += ["", "Per test period (seeds averaged, each period counts once):", "",
+                  "| Fees (bps) | periods | A − B | 95% t CI | p | min p | periods A / B won |",
+                  "|---:|---:|---:|---|---:|---:|---|"]
+        for _, r in block.iterrows():
+            ci = ("—" if pd.isna(r["period_t_ci_low"])
+                  else f"[{r['period_t_ci_low']:+.4f}, {r['period_t_ci_high']:+.4f}]")
+            lines.append(
+                f"| {r['cost_bps']:g} | {r['n_periods']} | {r['period_mean_diff']:+.4f} | {ci} | "
+                f"{r['period_sign_flip_p']:.3f} | {r['period_min_attainable_p']:.3f} | "
+                f"{r['periods_won_a']} / {r['periods_won_b']} |"
             )
         lines.append("")
     return "\n".join(lines)
