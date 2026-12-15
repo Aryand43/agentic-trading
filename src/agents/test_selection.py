@@ -41,7 +41,7 @@ class TestValidationSelection(unittest.TestCase):
                 summary = run_horizon_agent(
                     _prices(), horizon="10d", n_iterations=3,
                     train_days=400, val_days=120, test_days=60,
-                    use_llm=False, output_dir=tmp_path / "run",
+                    use_llm=False, output_dir=tmp_path / "run", include_industry=False,
                 )
                 table = horizon_agent.catalog_summary_table("10d")
 
@@ -67,3 +67,63 @@ class TestValidationSelection(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+_VALID = '{"template": "reversal", "params": {"lookback": %d, "z_window": 40}}'
+
+
+class TestPaperRuns(unittest.TestCase):
+    """Runs must be independent, self-describing, and honest about LLM share."""
+
+    def _run(self, tmp: Path, name: str, **kwargs):
+        return run_horizon_agent(
+            _prices(), horizon="10d", train_days=400, val_days=120, test_days=60,
+            output_dir=tmp / name, catalog_dir=tmp / name / "catalog",
+            include_industry=False, **kwargs,
+        )
+
+    def test_metadata_saved_and_catalog_is_per_run(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            shared = tmp_path / "shared"
+            with mock.patch.object(catalog, "CATALOG_DIR", shared):
+                a = self._run(tmp_path, "a", n_iterations=2, seed=3, cost_bps=10.0, use_llm=False)
+                b = self._run(tmp_path, "b", n_iterations=2, seed=3, cost_bps=10.0, use_llm=False)
+            self.assertFalse(shared.exists(), "per-run catalog must not touch the shared one")
+
+            payload = json.loads((tmp_path / "a" / "summary.json").read_text())
+            self.assertEqual(payload["seed"], 3)
+            self.assertEqual(payload["cost_bps"], 10.0)
+            self.assertEqual(payload["n_iterations"], 2)
+            self.assertEqual(payload["catalog_scope"], "run")
+
+            # Same seed, clean catalog each time: the second run repeats the first
+            # instead of being pushed off its proposals by the first run's entries.
+            self.assertEqual([x.code_hash for x in a.iterations], [x.code_hash for x in b.iterations])
+            self.assertNotIn("dedup", {x.hypothesis.source for x in b.iterations})
+
+    def test_unusable_llm_reply_is_not_counted_as_llm(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            with mock.patch.object(horizon_agent, "llm_chat", return_value="try momentum maybe"):
+                summary = self._run(Path(tmp), "r", n_iterations=2, use_llm=True)
+            sources = {a.hypothesis.source for a in summary.iterations}
+            self.assertNotIn("llm", sources)
+            self.assertIn("llm_fallback", sources)
+
+    def test_llm_is_asked_on_every_slot_even_on_plateau(self):
+        calls = {"n": 0}
+
+        def fake(system, user, **kwargs):
+            if "Reply with JSON only" not in system:
+                return "note"
+            calls["n"] += 1
+            return _VALID % (10 + calls["n"])
+
+        with tempfile.TemporaryDirectory() as tmp:
+            with mock.patch.object(horizon_agent, "llm_chat", side_effect=fake), \
+                 mock.patch.dict(horizon_agent.RESEARCH, {"stagnation_iters": 1}):
+                summary = self._run(Path(tmp), "r", n_iterations=6, use_llm=True)
+            proposals = [a for a in summary.iterations if a.hypothesis.source != "baseline"]
+            self.assertEqual(calls["n"], 6)
+            self.assertTrue(proposals)
+            self.assertEqual({a.hypothesis.source for a in proposals}, {"llm"})

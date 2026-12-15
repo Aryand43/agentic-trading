@@ -72,6 +72,17 @@ Chronological splits in `src/backtest/splits.py` (defaults ≈ 756 / 126 / 15 tr
 
 `python -m examples.run_paper_experiment` runs the frozen protocol in `PAPER_PROTOCOL` (`src/config.py`): 15 NASDAQ names, `5y` daily bars, all 7 horizons, agent on **10d** only (`n_iterations=2`), **test_days=63** (longer than the 15-day Rui default so tables are usable). `--plan` asks the LLM (`gpt-4o-mini` via `OPENAI_API_KEY`) for a JSON `ExperimentSpec`; parse/validation failure falls back to the frozen spec. The LLM does not write signal code. Engines execute: multi-horizon portfolio, TA baselines, walk-forward risk comparison, segments, optional agent. Tables land in `reports/paper/<stamp>/tables/`. Historical backtest, not live trading.
 
+## LLM runs for the paper
+
+`python -m examples.run_llm_runs` runs the agent once per seed × test period × fee, with the same flags as the baselines runner (`--prices`, `--seeds`, `--as-of`, `--n-iterations`, `--cost-bps`). Output: `reports/paper/llm/<stamp>/<period>/seed<S>_cost<C>/`, plus `runs.csv` and `manifest.json`.
+
+- **Independent runs:** each run has its own catalog (`catalog_dir`), so the duplicate check and the catalog shown to the LLM never contain another run's strategies. The desk keeps the shared catalog.
+- **Recorded per run:** `summary.json` stores `seed`, `cost_bps`, `n_iterations`, `llm_model` and `proposal_sources`.
+- **LLM share:** a slot counts as an LLM proposal only when the reply parsed and validated (`source = "llm"`). A reply that could not be used is `llm_fallback` (heuristic mutation). `runs.csv` reports the share per run.
+- **Every slot asks the LLM,** including after a plateau; the complementary heuristic is used only when the reply is unusable.
+- **Seed:** drives the heuristic fallback and is sent as the API `seed` (best effort; the API is not deterministic). Pin the model snapshot with `OPENAI_MODEL`.
+- The LLM chooses the template and parameters, the same space random search samples. Its take-profit / stop-loss / rebalance suggestions do not enter the P1 scores used for selection and reporting.
+
 ## Search baselines (LLM vs random)
 
 `python -m examples.run_search_baselines` (`src/paper/search_baselines.py`) runs the non-LLM comparators with the agent's budget, windows, scoring and selection. Only the proposer differs:

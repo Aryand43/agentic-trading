@@ -257,6 +257,7 @@ def run_paper_experiment(
                 use_llm=llm_flag,
                 output_dir=out / "agent" / horizon,
                 seed_baselines=True,
+                catalog_dir=out / "agent" / horizon / "catalog",
             )
             agent_dirs.append(summary.run_dir)
             for row in summary.leaderboard:

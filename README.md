@@ -81,6 +81,17 @@ python -m examples.run_paper_experiment
 python -m examples.run_paper_experiment --plan
 ```
 
+### Paper LLM runs
+
+One agent run per seed × test period × fee, each with its own catalog. Flags match the baselines runner below. Needs `OPENAI_API_KEY`; re-running with the same `--out` resumes.
+
+```bash
+python -m examples.run_llm_runs --prices <close.csv> --seeds 0 1 2 3 4 --n-iterations 20 \
+    --as-of 2025-12-12 --as-of 2026-03-16 --cost-bps 0 5 10 20
+```
+
+Output in `reports/paper/llm/<stamp>/`: one folder per run, `runs.csv` (with each run's share of real LLM proposals), `manifest.json`, `prices_close.csv`.
+
 ### Paper baselines (random search, rule-tweak, buy-and-hold)
 
 Runs the non-LLM comparators under the agent's own scoring and selection. Only

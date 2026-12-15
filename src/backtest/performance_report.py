@@ -117,6 +117,7 @@ def build_strategy_performance_report(
     initial_capital: float | None = None,
     cost_bps: float | None = None,
     warmup: int | None = None,
+    include_industry: bool | None = None,
 ) -> dict[str, Any]:
     """Full Rui/Aradia-style performance package for one strategy."""
     initial_capital = float(
@@ -142,7 +143,11 @@ def build_strategy_performance_report(
         segment_report = build_report(
             full_result,
             benchmark=benchmark,
-            include_industry=len(splits.train.columns) <= 12,
+            include_industry=(
+                include_industry
+                if include_industry is not None
+                else len(splits.train.columns) <= 12
+            ),
             title=name,
         )
 

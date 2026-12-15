@@ -7,14 +7,22 @@ import os
 import urllib.error
 import urllib.request
 
+DEFAULT_MODEL = "gpt-4o-mini"
+
+
+def resolved_model(model: str = DEFAULT_MODEL) -> str:
+    """Model name actually sent to the API (``OPENAI_MODEL`` wins)."""
+    return os.environ.get("OPENAI_MODEL", model)
+
 
 def llm_chat(
     system: str,
     user: str,
     *,
-    model: str = "gpt-4o-mini",
+    model: str = DEFAULT_MODEL,
     temperature: float = 0.4,
     timeout: int = 60,
+    seed: int | None = None,
 ) -> str | None:
     """Return assistant text, or None if unset / network / parse failure."""
     api_key = os.environ.get("OPENAI_API_KEY")
@@ -22,16 +30,18 @@ def llm_chat(
         return None
     base = os.environ.get("OPENAI_BASE_URL", "https://api.openai.com/v1")
     url = base.rstrip("/") + "/chat/completions"
-    body = json.dumps(
-        {
-            "model": os.environ.get("OPENAI_MODEL", model),
-            "messages": [
-                {"role": "system", "content": system},
-                {"role": "user", "content": user},
-            ],
-            "temperature": temperature,
-        }
-    ).encode()
+    payload_out = {
+        "model": resolved_model(model),
+        "messages": [
+            {"role": "system", "content": system},
+            {"role": "user", "content": user},
+        ],
+        "temperature": temperature,
+    }
+    if seed is not None:
+        # Best-effort reproducibility; the API does not guarantee determinism.
+        payload_out["seed"] = int(seed)
+    body = json.dumps(payload_out).encode()
     req = urllib.request.Request(
         url,
         data=body,

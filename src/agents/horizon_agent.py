@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
@@ -27,7 +28,7 @@ from src.agents.catalog import (
     is_duplicate,
     write_leaderboard,
 )
-from src.agents.llm import llm_chat
+from src.agents.llm import llm_chat, resolved_model
 from src.agents.proposal import (
     AgentProposal,
     build_observation,
@@ -352,6 +353,14 @@ def _proposal_params(template: str, params: dict[str, float] | None) -> dict[str
     return clip_params_to_bounds(template, {**spec["params"], **known}, spec["bounds"])
 
 
+def _source_counts(iterations: list[IterationArtifact]) -> dict[str, int]:
+    """How many evaluated slots each proposer produced (llm, llm_fallback, ...)."""
+    counts: dict[str, int] = {}
+    for art in iterations:
+        counts[art.hypothesis.source] = counts.get(art.hypothesis.source, 0) + 1
+    return counts
+
+
 def _code_hash(hypothesis: Hypothesis) -> str:
     blob = f"{hypothesis.template}:{json.dumps(hypothesis.params or {}, sort_keys=True)}"
     return hashlib.sha256(blob.encode()).hexdigest()[:12]
@@ -380,8 +389,17 @@ def run_horizon_agent(
     use_llm: bool = True,
     output_dir: Path | None = None,
     seed_baselines: bool = True,
+    catalog_dir: Path | None = None,
+    include_industry: bool | None = None,
 ) -> AgentRunSummary:
-    """Closed Rui discovery loop for a single horizon."""
+    """Closed Rui discovery loop for a single horizon.
+
+    ``catalog_dir`` scopes the duplicate check and the catalog shown to the
+    proposer. ``None`` uses the shared desk catalog, which persists across
+    runs; pass a per-run folder when runs must be independent (paper runs).
+    ``include_industry=False`` skips the industry segment lookup, which needs
+    network access and plays no part in scoring or selection.
+    """
     if horizon not in HORIZON_SEED_TEMPLATE and horizon not in STRATEGIES:
         raise ValueError(f"Unknown horizon: {horizon}")
 
@@ -441,7 +459,7 @@ def run_horizon_agent(
         if source != "baseline":
             # Discovery / complementary proposals after at least one performance report
             if last_perf:
-                catalog_txt = catalog_summary_table(horizon)
+                catalog_txt = catalog_summary_table(horizon, root=catalog_dir)
                 plateau = stagnant >= stagnate_k
                 if plateau:
                     insights = (
@@ -449,67 +467,72 @@ def run_horizon_agent(
                         + " Utility curve plateaus: seek complementary principle "
                         "(combine mean-reversion with trend or change family)."
                     )
+                # The LLM is asked on every proposal slot, plateau or not, so an
+                # LLM run is not silently replaced by heuristic mutation.
+                llm_text = None
+                obs_txt = json.dumps(last_observation or {}, default=str)[:12_000]
+                if use_llm:
+                    llm_text = llm_chat(
+                        "You are a quant researcher. Reply with JSON only matching "
+                        '{"template": one of '
+                        + json.dumps(sorted(MUTATABLE))
+                        + ', "params": {name: number}, "take_profit_pct": number, '
+                        '"stop_loss_pct": number, "rebalance_every": int, '
+                        '"max_position": number, "gross_exposure": number, '
+                        '"target_volatility": number, "risk_method": '
+                        '"historical_std"|"historical_var"|"ewma_cornish_fisher", '
+                        '"description": string}. Stay inside safe ranges. '
+                        "Do not propose live trading. Propose a NEW non-duplicate idea. "
+                        "params must use ONLY the chosen template's parameter names, "
+                        "each within [min, max]: "
+                        + json.dumps(
+                            {
+                                t: {k: list(b) for k, b in TEMPLATES[t]["bounds"].items()}
+                                for t in sorted(MUTATABLE)
+                            }
+                        ),
+                        f"Horizon={horizon}\n\n## Structured observation\n{obs_txt}\n\n"
+                        f"## Catalog\n{catalog_txt}\n\nError analysis:\n{insights}",
+                        seed=seed * 10_000 + i,
+                    )
+                tmpl = template_name if template_name in MUTATABLE else horizon_template
+                parsed = parse_llm_proposal(llm_text or "")
+                proposal: AgentProposal | None = None
+                if parsed:
+                    try:
+                        if "template" not in parsed:
+                            parsed["template"] = tmpl
+                        bounds = TEMPLATES.get(parsed.get("template") or tmpl, {}).get("bounds")
+                        proposal = validate_proposal(parsed, template_bounds=bounds)
+                        tmpl = proposal.template if proposal.template in MUTATABLE else tmpl
+                        prm = _proposal_params(tmpl, proposal.params)
+                        exec_kwargs.update(default_rules_from_proposal(proposal))
+                        source = "llm"
+                    except (ValueError, TypeError):
+                        proposal = None
+                if proposal is None and plateau:
                     tmpl = _pick_complementary_template(template_name, insights, rng)
                     prm = _mutate_params(
                         tmpl, dict(TEMPLATES[tmpl]["params"]), insights, rng, scale=0.45
                     )
                     source = "complementary"
-                else:
-                    llm_text = None
-                    obs_txt = json.dumps(last_observation or {}, default=str)[:12_000]
-                    if use_llm:
-                        llm_text = llm_chat(
-                            "You are a quant researcher. Reply with JSON only matching "
-                            '{"template": one of '
-                            + json.dumps(sorted(MUTATABLE))
-                            + ', "params": {name: number}, "take_profit_pct": number, '
-                            '"stop_loss_pct": number, "rebalance_every": int, '
-                            '"max_position": number, "gross_exposure": number, '
-                            '"target_volatility": number, "risk_method": '
-                            '"historical_std"|"historical_var"|"ewma_cornish_fisher", '
-                            '"description": string}. Stay inside safe ranges. '
-                            "Do not propose live trading. Propose a NEW non-duplicate idea. "
-                            "params must use ONLY the chosen template's parameter names, "
-                            "each within [min, max]: "
-                            + json.dumps(
-                                {
-                                    t: {k: list(b) for k, b in TEMPLATES[t]["bounds"].items()}
-                                    for t in sorted(MUTATABLE)
-                                }
-                            ),
-                            f"Horizon={horizon}\n\n## Structured observation\n{obs_txt}\n\n"
-                            f"## Catalog\n{catalog_txt}\n\nError analysis:\n{insights}",
-                        )
-                    tmpl = template_name if template_name in MUTATABLE else horizon_template
-                    parsed = parse_llm_proposal(llm_text or "")
-                    proposal: AgentProposal | None = None
-                    if parsed:
-                        try:
-                            if "template" not in parsed:
-                                parsed["template"] = tmpl
-                            bounds = TEMPLATES.get(parsed.get("template") or tmpl, {}).get("bounds")
-                            proposal = validate_proposal(parsed, template_bounds=bounds)
-                            tmpl = proposal.template if proposal.template in MUTATABLE else tmpl
-                            prm = _proposal_params(tmpl, proposal.params)
-                            exec_kwargs.update(default_rules_from_proposal(proposal))
-                            source = "llm"
-                        except (ValueError, TypeError):
-                            proposal = None
-                    if proposal is None:
-                        if llm_text:
-                            low = llm_text.lower()
-                            for cand in MUTATABLE:
-                                if cand.replace("_", " ") in low or cand in low:
-                                    tmpl = cand
-                                    break
-                        base_params = (
-                            params
-                            if tmpl == template_name
-                            else dict(TEMPLATES[tmpl]["params"])
-                        )
-                        prm = _mutate_params(tmpl, base_params, insights, rng)
-                        source = "llm" if llm_text else "heuristic"
-                    name = f"{horizon}_{tmpl}_i{i}"
+                elif proposal is None:
+                    if llm_text:
+                        low = llm_text.lower()
+                        for cand in MUTATABLE:
+                            if cand.replace("_", " ") in low or cand in low:
+                                tmpl = cand
+                                break
+                    base_params = (
+                        params
+                        if tmpl == template_name
+                        else dict(TEMPLATES[tmpl]["params"])
+                    )
+                    prm = _mutate_params(tmpl, base_params, insights, rng)
+                    # The LLM replied but its proposal was unusable: this slot is
+                    # a heuristic mutation and must not be counted as an LLM one.
+                    source = "llm_fallback" if llm_text else "heuristic"
+                name = f"{horizon}_{tmpl}_i{i}"
 
                 template_name = tmpl
                 params = prm
@@ -517,7 +540,7 @@ def run_horizon_agent(
                 hyp_try = Hypothesis(i, "", tmpl, dict(prm), source=source, name=name)
                 h = _code_hash(hyp_try)
                 tries = 0
-                while (h in seen_hashes or is_duplicate(h, horizon)) and tries < 6:
+                while (h in seen_hashes or is_duplicate(h, horizon, catalog_dir)) and tries < 6:
                     tmpl = _pick_complementary_template(tmpl, "duplicate avoid diversity", rng)
                     prm = _mutate_params(
                         tmpl, dict(TEMPLATES[tmpl]["params"]), "duplicate", rng, scale=0.5
@@ -633,6 +656,7 @@ def run_horizon_agent(
             initial_capital=initial_capital,
             cost_bps=cost_bps,
             warmup=warm,
+            include_industry=include_industry,
         )
         last_perf = perf
 
@@ -680,7 +704,7 @@ def run_horizon_agent(
                             k: (v or {}).get("val")
                             for k, v in (perf.get("portfolios") or {}).items()
                         },
-                        "catalog": catalog_summary_table(horizon, limit=20),
+                        "catalog": catalog_summary_table(horizon, limit=20, root=catalog_dir),
                     },
                     default=str,
                 )[:12_000],
@@ -731,6 +755,7 @@ def run_horizon_agent(
                 "test_sharpe": float((perf.get("test_summary") or {}).get("sharpe") or 0),
             },
             horizon=horizon,
+            root=catalog_dir,
         )
 
         art = IterationArtifact(
@@ -794,7 +819,7 @@ def run_horizon_agent(
     )
     summary.leaderboard = ranked
     summary.utility_curve = utility_curve
-    lb_path = write_leaderboard(horizon, ranked, utility_curve)
+    lb_path = write_leaderboard(horizon, ranked, utility_curve, root=catalog_dir)
     summary.catalog_path = str(lb_path)
 
     (run_dir / "summary.json").write_text(
@@ -803,6 +828,14 @@ def run_horizon_agent(
                 "horizon": summary.horizon,
                 "windows": summary.windows,
                 "selection_split": "val",
+                "seed": int(seed),
+                "cost_bps": float(cost_bps),
+                "n_iterations": int(n_iterations),
+                "seed_baselines": bool(seed_baselines),
+                "use_llm": bool(use_llm),
+                "llm_model": resolved_model() if use_llm and os.environ.get("OPENAI_API_KEY") else None,
+                "catalog_scope": "run" if catalog_dir is not None else "shared",
+                "proposal_sources": _source_counts(summary.iterations),
                 "best_iteration": summary.best_iteration,
                 "best_val_utility": summary.best_val_utility
                 if summary.best_val_utility != float("-inf")
