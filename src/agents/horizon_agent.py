@@ -240,6 +240,10 @@ HORIZON_SEED_TEMPLATE = {
     "3m": "momentum_skip",
 }
 
+# Asks per proposal slot: the first, then re-asks when the reply repeats a
+# strategy already tested. Only after these does a random replacement happen.
+LLM_MAX_ASKS = 4
+
 MUTATABLE = {"sma_rsi", "bollinger_squeeze", "reversal", "momentum_skip", *REGISTRY_TEMPLATES}
 BASELINE_SEED_ORDER = ["buy_and_hold", "sma_cross", "rsi_mean_reversion", "momentum_20d"]
 
@@ -454,6 +458,7 @@ def run_horizon_agent(
     }
     stagnant = 0
     stagnate_k = int(RESEARCH.get("stagnation_iters", 3))
+    llm_asks_repeated = 0  # LLM replies sent back because they repeated a tested strategy
 
     for i, (tmpl, source, prm, name) in enumerate(plan):
         if source != "baseline":
@@ -471,45 +476,72 @@ def run_horizon_agent(
                 # LLM run is not silently replaced by heuristic mutation.
                 llm_text = None
                 obs_txt = json.dumps(last_observation or {}, default=str)[:12_000]
-                if use_llm:
-                    llm_text = llm_chat(
-                        "You are a quant researcher. Reply with JSON only matching "
-                        '{"template": one of '
-                        + json.dumps(sorted(MUTATABLE))
-                        + ', "params": {name: number}, "take_profit_pct": number, '
-                        '"stop_loss_pct": number, "rebalance_every": int, '
-                        '"max_position": number, "gross_exposure": number, '
-                        '"target_volatility": number, "risk_method": '
-                        '"historical_std"|"historical_var"|"ewma_cornish_fisher", '
-                        '"description": string}. Stay inside safe ranges. '
-                        "Do not propose live trading. Propose a NEW non-duplicate idea. "
-                        "params must use ONLY the chosen template's parameter names, "
-                        "each within [min, max]: "
-                        + json.dumps(
-                            {
-                                t: {k: list(b) for k, b in TEMPLATES[t]["bounds"].items()}
-                                for t in sorted(MUTATABLE)
-                            }
-                        ),
-                        f"Horizon={horizon}\n\n## Structured observation\n{obs_txt}\n\n"
-                        f"## Catalog\n{catalog_txt}\n\nError analysis:\n{insights}",
-                        seed=seed * 10_000 + i,
-                    )
                 tmpl = template_name if template_name in MUTATABLE else horizon_template
-                parsed = parse_llm_proposal(llm_text or "")
                 proposal: AgentProposal | None = None
-                if parsed:
+                # Exact strategies already scored in this run. Shown to the LLM so
+                # it can avoid repeats; a repeat is sent back to it, not replaced.
+                tried = [
+                    {"template": a.hypothesis.template, "params": a.hypothesis.params}
+                    for a in summary.iterations
+                    if a.hypothesis.source != "baseline"
+                ]
+                rejected: list[dict[str, Any]] = []
+                system_prompt = (
+                    "You are a quant researcher. Reply with JSON only matching "
+                    '{"template": one of '
+                    + json.dumps(sorted(MUTATABLE))
+                    + ', "params": {name: number}, "take_profit_pct": number, '
+                    '"stop_loss_pct": number, "rebalance_every": int, '
+                    '"max_position": number, "gross_exposure": number, '
+                    '"target_volatility": number, "risk_method": '
+                    '"historical_std"|"historical_var"|"ewma_cornish_fisher", '
+                    '"description": string}. Stay inside safe ranges. '
+                    "Do not propose live trading. Propose a NEW non-duplicate idea. "
+                    "params must use ONLY the chosen template's parameter names, "
+                    "each within [min, max]: "
+                    + json.dumps(
+                        {
+                            t: {k: list(b) for k, b in TEMPLATES[t]["bounds"].items()}
+                            for t in sorted(MUTATABLE)
+                        }
+                    )
+                )
+                for attempt in range(LLM_MAX_ASKS if use_llm else 0):
+                    user_prompt = (
+                        f"Horizon={horizon}\n\n## Structured observation\n{obs_txt}\n\n"
+                        f"## Catalog\n{catalog_txt}\n\nError analysis:\n{insights}\n\n"
+                        f"## Already tested in this run (do not repeat exactly)\n"
+                        f"{json.dumps(tried, default=str)}"
+                    )
+                    if rejected:
+                        user_prompt += (
+                            "\n\n## Rejected just now: exact duplicates of tested strategies\n"
+                            f"{json.dumps(rejected, default=str)}\n"
+                            "Reply with a different template or different parameter values."
+                        )
+                    llm_text = llm_chat(
+                        system_prompt, user_prompt, seed=seed * 10_000 + i * 10 + attempt
+                    )
+                    parsed = parse_llm_proposal(llm_text or "")
+                    if not parsed:
+                        break
                     try:
                         if "template" not in parsed:
                             parsed["template"] = tmpl
                         bounds = TEMPLATES.get(parsed.get("template") or tmpl, {}).get("bounds")
-                        proposal = validate_proposal(parsed, template_bounds=bounds)
-                        tmpl = proposal.template if proposal.template in MUTATABLE else tmpl
-                        prm = _proposal_params(tmpl, proposal.params)
-                        exec_kwargs.update(default_rules_from_proposal(proposal))
-                        source = "llm"
+                        candidate = validate_proposal(parsed, template_bounds=bounds)
+                        cand_tmpl = candidate.template if candidate.template in MUTATABLE else tmpl
+                        cand_prm = _proposal_params(cand_tmpl, candidate.params)
                     except (ValueError, TypeError):
-                        proposal = None
+                        break
+                    proposal, tmpl, prm, source = candidate, cand_tmpl, cand_prm, "llm"
+                    cand_hash = _code_hash(Hypothesis(i, "", tmpl, dict(prm)))
+                    if cand_hash not in seen_hashes and not is_duplicate(cand_hash, horizon, catalog_dir):
+                        break
+                    rejected.append({"template": tmpl, "params": prm})
+                    llm_asks_repeated += 1
+                if proposal is not None:
+                    exec_kwargs.update(default_rules_from_proposal(proposal))
                 if proposal is None and plateau:
                     tmpl = _pick_complementary_template(template_name, insights, rng)
                     prm = _mutate_params(
@@ -836,6 +868,7 @@ def run_horizon_agent(
                 "llm_model": resolved_model() if use_llm and os.environ.get("OPENAI_API_KEY") else None,
                 "catalog_scope": "run" if catalog_dir is not None else "shared",
                 "proposal_sources": _source_counts(summary.iterations),
+                "llm_duplicate_reasks": llm_asks_repeated,
                 "best_iteration": summary.best_iteration,
                 "best_val_utility": summary.best_val_utility
                 if summary.best_val_utility != float("-inf")

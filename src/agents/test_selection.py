@@ -127,3 +127,35 @@ class TestPaperRuns(unittest.TestCase):
             self.assertEqual(calls["n"], 6)
             self.assertTrue(proposals)
             self.assertEqual({a.hypothesis.source for a in proposals}, {"llm"})
+
+    def test_repeated_llm_proposal_is_sent_back_to_the_llm(self):
+        asks: list[str] = []
+
+        def fake(system, user, **kwargs):
+            if "Reply with JSON only" not in system:
+                return "note"
+            asks.append(user)
+            # Repeats the first strategy until told it was rejected as a duplicate.
+            lookback = 20 if "Rejected just now" not in user else 20 + len(asks)
+            return _VALID % lookback
+
+        with tempfile.TemporaryDirectory() as tmp:
+            with mock.patch.object(horizon_agent, "llm_chat", side_effect=fake):
+                summary = self._run(Path(tmp), "r", n_iterations=3, use_llm=True)
+                payload = json.loads((Path(tmp) / "r" / "summary.json").read_text())
+            proposals = [a for a in summary.iterations if a.hypothesis.source != "baseline"]
+            self.assertEqual(len(proposals), 3)
+            self.assertEqual({a.hypothesis.source for a in proposals}, {"llm"})
+            self.assertEqual(len({a.code_hash for a in proposals}), 3)
+            self.assertEqual(payload["llm_duplicate_reasks"], 2)
+            self.assertIn("Already tested in this run", asks[-1])
+
+    def test_random_replacement_only_after_all_asks_repeat(self):
+        def fake(system, user, **kwargs):
+            return (_VALID % 20) if "Reply with JSON only" in system else "note"
+
+        with tempfile.TemporaryDirectory() as tmp:
+            with mock.patch.object(horizon_agent, "llm_chat", side_effect=fake):
+                summary = self._run(Path(tmp), "r", n_iterations=2, use_llm=True)
+            sources = [a.hypothesis.source for a in summary.iterations if a.hypothesis.source != "baseline"]
+            self.assertEqual(sources, ["llm", "dedup"])
