@@ -1,6 +1,7 @@
 pandas
 numpy
 scipy
+matplotlib
 pydantic
 python-dotenv
 yfinance
