@@ -1,0 +1,221 @@
+{
+  "created_at": "20261217T133233Z",
+  "question": "LLM vs random search vs rule-tweak vs buy-and-hold, same seeds/periods/budget",
+  "methods": [
+    "random_search",
+    "rule_tweak",
+    "buy_and_hold"
+  ],
+  "seeds": [
+    0,
+    1,
+    2,
+    3,
+    4
+  ],
+  "n_iterations": 20,
+  "fixed_baseline_slots": true,
+  "horizon": "10d",
+  "cost_bps": [
+    5.0
+  ],
+  "periods": [
+    {
+      "period_id": "2026-03-16_t63",
+      "as_of": "2026-03-16",
+      "train": {
+        "start": "2022-06-08",
+        "end": "2025-06-12",
+        "n_days": 756
+      },
+      "val": {
+        "start": "2025-06-13",
+        "end": "2025-12-11",
+        "n_days": 126
+      },
+      "test": {
+        "start": "2025-12-12",
+        "end": "2026-03-16",
+        "n_days": 63
+      }
+    },
+    {
+      "period_id": "2026-06-15_t63",
+      "as_of": "2026-06-15",
+      "train": {
+        "start": "2022-09-08",
+        "end": "2025-09-12",
+        "n_days": 756
+      },
+      "val": {
+        "start": "2025-09-15",
+        "end": "2026-03-16",
+        "n_days": 126
+      },
+      "test": {
+        "start": "2026-03-17",
+        "end": "2026-06-15",
+        "n_days": 63
+      }
+    },
+    {
+      "period_id": "2026-09-15_t63",
+      "as_of": "2026-09-15",
+      "train": {
+        "start": "2022-12-07",
+        "end": "2025-12-11",
+        "n_days": 756
+      },
+      "val": {
+        "start": "2025-12-12",
+        "end": "2026-06-15",
+        "n_days": 126
+      },
+      "test": {
+        "start": "2026-06-16",
+        "end": "2026-09-15",
+        "n_days": 63
+      }
+    },
+    {
+      "period_id": "2026-12-14_t63",
+      "as_of": "2026-12-14",
+      "train": {
+        "start": "2023-03-10",
+        "end": "2026-03-16",
+        "n_days": 756
+      },
+      "val": {
+        "start": "2026-03-17",
+        "end": "2026-09-15",
+        "n_days": 126
+      },
+      "test": {
+        "start": "2026-09-16",
+        "end": "2026-12-14",
+        "n_days": 63
+      }
+    }
+  ],
+  "llm_run_sources": [],
+  "tickers": [
+    "AAPL",
+    "MSFT",
+    "NVDA",
+    "AMZN",
+    "GOOGL",
+    "META",
+    "TSLA",
+    "AVGO",
+    "COST",
+    "NFLX",
+    "AMD",
+    "PEP",
+    "ADBE",
+    "CSCO",
+    "INTC"
+  ],
+  "prices": {
+    "source": "data\\locked\\close.csv",
+    "file_sha256": "4eb30a255de60ab481bb11212565aed0543697c26a0873f9c2afe375e8f60172",
+    "panel_csv_sha256": "4eb30a255de60ab481bb11212565aed0543697c26a0873f9c2afe375e8f60172",
+    "start": "2021-12-15",
+    "end": "2026-12-14",
+    "n_rows": 1254
+  },
+  "scoring": "P1 (all names) via evaluate_portfolios with the agent's warm-up; selection on val utility; test = validation winner",
+  "template_fingerprint": "36cd3922c0d9",
+  "git_commit": "ec5cc574db4c5d90e62d2642a9ac37f08f9397a0",
+  "git_dirty": null,
+  "python": "3.14.0",
+  "pandas": "3.1.2",
+  "numpy": "2.5.5",
+  "runtime_sec": 7579.6,
+  "git_note": "git not on PATH; commit read from .git/refs/heads/main, dirty state not checked",
+  "merged_from_shards": [
+    {
+      "dir": "reports\\paper\\baselines\\final_5bps_shards\\2026-03-16_random_search",
+      "methods": [
+        "random_search",
+        "buy_and_hold"
+      ],
+      "as_of": [
+        "2026-03-16"
+      ],
+      "runtime_sec": 3547.9
+    },
+    {
+      "dir": "reports\\paper\\baselines\\final_5bps_shards\\2026-03-16_rule_tweak",
+      "methods": [
+        "rule_tweak"
+      ],
+      "as_of": [
+        "2026-03-16"
+      ],
+      "runtime_sec": 7311.4
+    },
+    {
+      "dir": "reports\\paper\\baselines\\final_5bps_shards\\2026-06-15_random_search",
+      "methods": [
+        "random_search",
+        "buy_and_hold"
+      ],
+      "as_of": [
+        "2026-06-15"
+      ],
+      "runtime_sec": 3648.5
+    },
+    {
+      "dir": "reports\\paper\\baselines\\final_5bps_shards\\2026-06-15_rule_tweak",
+      "methods": [
+        "rule_tweak"
+      ],
+      "as_of": [
+        "2026-06-15"
+      ],
+      "runtime_sec": 7535.9
+    },
+    {
+      "dir": "reports\\paper\\baselines\\final_5bps_shards\\2026-09-15_random_search",
+      "methods": [
+        "random_search",
+        "buy_and_hold"
+      ],
+      "as_of": [
+        "2026-09-15"
+      ],
+      "runtime_sec": 3584.1
+    },
+    {
+      "dir": "reports\\paper\\baselines\\final_5bps_shards\\2026-09-15_rule_tweak",
+      "methods": [
+        "rule_tweak"
+      ],
+      "as_of": [
+        "2026-09-15"
+      ],
+      "runtime_sec": 7579.6
+    },
+    {
+      "dir": "reports\\paper\\baselines\\final_5bps_shards\\2026-12-14_random_search",
+      "methods": [
+        "random_search",
+        "buy_and_hold"
+      ],
+      "as_of": [
+        "2026-12-14"
+      ],
+      "runtime_sec": 3628.3
+    },
+    {
+      "dir": "reports\\paper\\baselines\\final_5bps_shards\\2026-12-14_rule_tweak",
+      "methods": [
+        "rule_tweak"
+      ],
+      "as_of": [
+        "2026-12-14"
+      ],
+      "runtime_sec": 7508.0
+    }
+  ]
+}
