@@ -350,3 +350,23 @@ class TestCli(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TestCombinedBaselineOutputs(unittest.TestCase):
+    """run_fee_sweep writes a combined summary.csv above its per-fee folders."""
+
+    def test_combined_copy_is_not_double_counted(self):
+        from src.paper.results_io import load_baseline_outputs
+
+        row = {"method": "random_search", "seed": 0, "period_id": "p1", "cost_bps": 0.0, "test_utility": 0.5}
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp) / "fee_sweep"
+            leaf = root / "cost_0bps"
+            leaf.mkdir(parents=True)
+            for folder in (root, leaf):
+                pd.DataFrame([row]).to_csv(folder / "summary.csv", index=False)
+                pd.DataFrame([row]).to_csv(folder / "iterations.csv", index=False)
+            loaded = load_baseline_outputs([root])
+        self.assertEqual(len(loaded.summary), 1)
+        self.assertEqual(loaded.sources, [str(leaf)])
+        self.assertTrue(any("skipped combined" in w for w in loaded.warnings))

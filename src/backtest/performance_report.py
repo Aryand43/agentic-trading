@@ -295,8 +295,8 @@ def write_performance_report(
     directory.mkdir(parents=True, exist_ok=True)
     json_path = directory / f"{stem}.json"
     md_path = directory / f"{stem}.md"
-    json_path.write_text(json.dumps(report, indent=2, default=str),encoding="utf-8",)
-    md_path.write_text(performance_to_markdown(report),encoding="utf-8",)
+    json_path.write_text(json.dumps(report, indent=2, default=str), encoding="utf-8")
+    md_path.write_text(performance_to_markdown(report), encoding="utf-8")
     # also publish via standard report writer for latest_* convenience
     try:
         write_report(report, name=stem, directory=directory)

@@ -30,7 +30,7 @@ def load_catalog(horizon: str | None = None, root: Path | None = None) -> list[d
     if not path.exists():
         return []
     rows = []
-    for line in path.read_text().splitlines():
+    for line in path.read_text(encoding="utf-8").splitlines():
         line = line.strip()
         if not line:
             continue
@@ -54,7 +54,7 @@ def append_catalog_entry(
     path.parent.mkdir(parents=True, exist_ok=True)
     row = dict(entry)
     row.setdefault("recorded_at", datetime.now(timezone.utc).isoformat())
-    with path.open("a") as f:
+    with path.open("a", encoding="utf-8") as f:
         f.write(json.dumps(row, default=str) + "\n")
 
 
@@ -111,7 +111,8 @@ def write_leaderboard(
             },
             indent=2,
             default=str,
-        )
+        ),
+        encoding="utf-8",
     )
     return path
 
@@ -120,4 +121,4 @@ def load_leaderboard(horizon: str) -> dict[str, Any]:
     path = leaderboard_path(horizon)
     if not path.exists():
         return {"horizon": horizon, "ranked": [], "utility_curve": []}
-    return json.loads(path.read_text())
+    return json.loads(path.read_text(encoding="utf-8"))

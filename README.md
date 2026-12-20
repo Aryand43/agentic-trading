@@ -101,7 +101,7 @@ Seeds, test periods, `--n-iterations` and the price file must match the LLM runs
 ```bash
 # Test periods read from the LLM runs' summary.json (stops if dates don't match)
 python -m examples.run_search_baselines --prices <close.csv> --from-llm-runs <llm run folder> \
-    --seeds 0 1 2 3 4 --n-iterations 2
+    --seeds 0 1 2 3 4 --n-iterations 20
 
 # Or give test-period end dates explicitly (repeat --as-of), and a fee sweep
 python -m examples.run_search_baselines --prices <close.csv> --seeds 0 1 2 3 4 \

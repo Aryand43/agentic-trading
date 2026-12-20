@@ -1,0 +1,409 @@
+\documentclass[11pt]{article}
+
+% Layout and typography
+\usepackage[margin=1in]{geometry}
+\usepackage[T1]{fontenc}
+\usepackage{lmodern}
+\usepackage{microtype}
+\usepackage{parskip}
+
+% Maths, tables, figures
+\usepackage{amsmath}
+\usepackage{booktabs}
+\usepackage{graphicx}
+\usepackage{xcolor}
+
+% Authors with numbered affiliations
+\usepackage{authblk}
+\renewcommand\Authfont{\normalsize}
+\renewcommand\Affilfont{\small\itshape}
+
+% Links (load last)
+\usepackage[hidelinks]{hyperref}
+
+% Red markers for anything still to be filled in or verified.
+\newcommand{\todo}[1]{\textcolor{red}{[#1]}}
+
+\title{\textbf{Does an LLM Beat Random Search at Proposing Trading
+Strategies?}\\[4pt]
+\large A Leakage-Free Evaluation}
+
+\author[1]{Aryan Dutt}
+\author[1]{Anish Reddy Gajulapalli}
+\author[2]{Tan Peng Lee}
+\author[3]{Ayush Patro}
+\author[1]{Rui Mao}
+\affil[1]{Nanyang Technological University}
+\affil[2]{Singapore Management University}
+\affil[3]{National University of Singapore}
+\affil[ ]{\normalfont\footnotesize\texttt{aryan020@e.ntu.edu.sg,
+anishred001@e.ntu.edu.sg, penglee.tan.2024@business.smu.edu.sg,}}
+\affil[ ]{\normalfont\footnotesize\texttt{ayushpatro@u.nus.edu,
+rui.mao@ntu.edu.sg}}
+
+\date{December 2026}
+
+\begin{document}
+
+\maketitle
+
+\begin{abstract}
+Large language models (LLMs) are increasingly used as agents that propose
+trading strategies. Reported gains are hard to interpret, because the test
+data often influences which strategy is selected or overlaps with the model's
+training data. We ask a narrower question: under strict out-of-sample testing
+and realistic fees, does an LLM add anything over random search when both
+choose from the same strategy space with the same budget? We fix a protocol in
+which every method proposes 20 strategies, the winner is chosen on a validation
+window only, and the test window is scored once. We compare an LLM proposer
+against random search and a rule-tweaking hill climber across 5 seeds, 12
+non-overlapping test periods and 4 fee levels on 15 large NASDAQ stocks.
+\todo{One or two sentences stating the headline result and its confidence
+interval, written after the runs finish.}
+\end{abstract}
+
+\section{Introduction}
+
+LLM-based agents are now routinely proposed for financial decision making:
+they read performance reports, reason about what went wrong and suggest a new
+strategy. The appeal is clear, but the evidence is weak for two reasons.
+
+First, \emph{selection leakage}. An agent loop that picks its best strategy by
+test-window score, or that feeds test results back into the next proposal, will
+report an optimistic number regardless of how good the proposer is. Second,
+\emph{missing controls}. An agent that searches a space of strategies should be
+compared with other ways of searching the same space. Without that comparison,
+a good result cannot be attributed to the LLM rather than to the search budget.
+
+This paper isolates the proposer. We hold everything else fixed (the strategy
+space, the number of proposals, the scoring, the selection rule, the data and
+the fees) and change only who proposes the next strategy: an LLM, a uniform
+random sampler, or a simple hill climber.
+
+\paragraph{Contributions.}
+\begin{itemize}
+  \item A leakage-free evaluation protocol for strategy-proposing agents:
+        validation-only selection, test data excluded from all feedback to the
+        proposer, test windows after the LLM's training cutoff, and independent
+        runs.
+  \item An equal-budget comparison of an LLM proposer against random search
+        and rule tweaking, with paired confidence intervals over seeds, test
+        periods and fee levels.
+  \item A demonstration of how much the reported result inflates when the
+        winner is instead selected on the test window. \todo{Keep only if the
+        inflation analysis is run.}
+  \item Open code, the locked price file and all run artifacts.
+\end{itemize}
+
+\section{Related Work}
+
+\paragraph{LLM agents for trading.}
+A growing line of work builds trading systems around LLMs. FinGPT
+\cite{yang2023fingpt} is an open-source, data-centric framework for financial
+LLMs. FinMem \cite{yu2023finmem} is a trading agent with profiling, layered
+memory and decision modules. FinAgent \cite{zhang2024finagent} adds multimodal
+inputs and tool use, and TradingAgents \cite{xiao2024tradingagents} splits the
+task across role-playing agents such as analysts, bull and bear researchers,
+traders and a risk team. These papers report gains in return and
+risk-adjusted metrics over their chosen baselines. Our question is different:
+we do not propose a new agent, and we compare an LLM proposer with non-LLM
+search methods that have the same strategy space and budget. \todo{Check each
+paper's baselines before claiming that none includes an equal-budget random
+search.}
+
+\paragraph{Look-ahead bias in LLM evaluation.}
+Lopez-Lira and Tang \cite{lopezlira2023chatgpt} show that ChatGPT's reading of
+news headlines predicts subsequent stock returns. Glasserman and Lin
+\cite{glasserman2023lookahead} point out that such backtests can be inflated
+when the evaluation period falls inside the model's training data, since the
+model may already know what happened next, and they separate this look-ahead
+bias from a distraction effect caused by the model's general knowledge of a
+company. We avoid the first problem by construction: every test window starts
+after the documented knowledge cutoff of the model we use.
+
+\paragraph{Backtest overfitting.}
+Selecting the best of many backtested strategies overstates performance.
+Bailey et al.\ \cite{bailey2017pbo} estimate the probability of backtest
+overfitting, and the deflated Sharpe ratio \cite{bailey2014dsr} corrects a
+reported Sharpe ratio for selection among multiple trials and for non-normal
+returns. An agent loop is exactly such a multiple-trial process. We address it
+procedurally: the winner is selected on a validation window, and each run's
+test window is scored for that winner only.
+
+\paragraph{Random search as a baseline.}
+Bergstra and Bengio \cite{bergstra2012random} show that random search is a
+strong method for hyperparameter optimisation at a fixed budget and argue that
+it is the natural baseline for judging adaptive search methods. An LLM that
+proposes the next strategy from past results is an adaptive search method, so
+we adopt random search over the same space as the control.
+
+\section{Evaluation Protocol}
+
+\subsection{Data}
+We use daily closing prices from Yahoo Finance for 15 large NASDAQ stocks
+(AAPL, MSFT, NVDA, AMZN, GOOGL, META, TSLA, AVGO, COST, NFLX, AMD, PEP, ADBE,
+CSCO, INTC) from 2020-05-08 to 2026-12-14 (1{,}659 trading days). The panel
+was downloaded once and frozen; every run reads the same file.
+
+\subsection{Splits and test periods}
+Each evaluation period is defined by an end date and split chronologically
+into 756 training days, 126 validation days and 63 test days. We use twelve
+end dates, one per quarter from 2024-03-11 to 2026-12-14, giving twelve
+consecutive, non-overlapping test windows that together cover 2023-12-08 to
+2026-12-14 (Table~\ref{tab:periods}). The model's documented knowledge cutoff
+is 1 October 2023, so every test window starts after it.
+
+\begin{table}[t]
+  \centering
+  \small
+  \begin{tabular}{cll@{\qquad}cll}
+    \toprule
+    \# & Test start & Test end & \# & Test start & Test end \\
+    \midrule
+    1 & 2023-12-08 & 2024-03-11 & 7  & 2025-06-13 & 2025-09-12 \\
+    2 & 2024-03-12 & 2024-06-10 & 8  & 2025-09-15 & 2025-12-11 \\
+    3 & 2024-06-11 & 2024-09-10 & 9  & 2025-12-12 & 2026-03-16 \\
+    4 & 2024-09-11 & 2024-12-09 & 10 & 2026-03-17 & 2026-06-15 \\
+    5 & 2024-12-10 & 2025-03-13 & 11 & 2026-06-16 & 2026-09-15 \\
+    6 & 2025-03-14 & 2025-06-12 & 12 & 2026-09-16 & 2026-12-14 \\
+    \bottomrule
+  \end{tabular}
+  \caption{The twelve test windows, each 63 trading days.}
+  \label{tab:periods}
+\end{table}
+
+\subsection{Strategy space}
+A strategy is a parameterised signal template evaluated at the 10-day horizon.
+Each template maps a stock's price history to a score in $[-1, 1]$. The
+proposable space contains the six templates in Table~\ref{tab:templates};
+every proposal is a template plus parameter values inside its bounds.
+
+\begin{table}[t]
+  \centering
+  \small
+  \begin{tabular}{lll}
+    \toprule
+    Template & Parameter & Range \\
+    \midrule
+    SMA crossover with RSI      & fast window        & 3--30 \\
+                                & slow window        & 20--120 \\
+                                & RSI period         & 5--30 \\
+    Bollinger squeeze           & window             & 10--40 \\
+                                & squeeze lookback   & 40--180 \\
+    Reversal                    & lookback           & 5--40 \\
+                                & z-score window     & 40--252 \\
+    Momentum with skip          & formation period   & 21--126 \\
+                                & skip period        & 5--42 \\
+    Volatility-scaled momentum  & lookback           & 21--252 \\
+                                & skip period        & 0--63 \\
+                                & volatility window  & 20--252 \\
+                                & score scale        & 0.5--5.0 \\
+    Z-score mean reversion      & window             & 5--120 \\
+                                & entry band ($z$)   & 0.25--4.0 \\
+                                & neutral band ($z$) & 0.0--2.0 \\
+    \bottomrule
+  \end{tabular}
+  \caption{The strategy space. Windows and periods are in trading days.}
+  \label{tab:templates}
+\end{table}
+
+\subsection{Scoring and selection}
+Each strategy is scored on the train, validation and test windows with the
+same simulation. It trades all 15 stocks, long and short, with each stock's
+position proportional to its score divided by the number of stocks; scores
+within $\pm 0.05$ of zero are treated as flat. A signal on day $T$ uses
+closing prices up to $T$ only, and because the panel contains closes only,
+orders fill at the close of day $T{+}1$. Every fill pays the stated cost in
+basis points of traded notional. \todo{Confirm the exit rules that apply in
+this simulation: 10-day horizon exit, and whether the default 8\% take-profit
+and 4\% stop-loss are active on close-only data.}
+
+The selection metric is a utility that blends directional accuracy and
+return:
+\begin{equation}
+  U = 0.5 \cdot \text{hit} + 0.5 \cdot \bigl(0.5 + 0.5 \tanh(\text{ARR})\bigr),
+\end{equation}
+where hit is the share of non-flat signals whose sign matches the stock's
+next-day return, averaged over stocks, and ARR is the annualised return of
+the portfolio. A strategy that never trades has hit $=0$ and ARR $=0$, and so
+scores $U = 0.25$.
+
+A run evaluates four fixed baseline strategies (buy-and-hold, SMA crossover,
+RSI mean reversion, 20-day momentum) followed by 20 proposals. The strategy
+with the highest \emph{validation} utility is the run's winner, and the run
+reports that winner's \emph{test} metrics. The test window is never used for
+selection.
+
+\subsection{Leakage controls}
+\begin{itemize}
+  \item \textbf{No test feedback.} The observation, error analysis and list of
+        tested strategies shown to a proposer contain train and validation
+        results only. Trades that close after the validation window are
+        removed from the observation.
+  \item \textbf{Independent runs.} Each run keeps its own record of tested
+        strategies, so no run sees another run's proposals.
+  \item \textbf{Post-cutoff tests.} Test windows postdate the LLM's training
+        data.
+\end{itemize}
+
+\section{Search Methods}
+
+All methods share the budget, strategy space, scoring and selection rule
+above. Only the proposer differs.
+
+\paragraph{LLM.}
+We use OpenAI's GPT-4o mini (\todo{pinned snapshot name}) at temperature 0.4.
+At each slot the model receives the previous strategy's train and validation
+results, a short error analysis written by the same model, and the strategies
+already tested in the run, and replies with a template and parameters in
+JSON. The reply is validated, unknown parameter names are dropped, and values
+are clipped to the bounds in Table~\ref{tab:templates}. If the reply exactly
+repeats a tested strategy, the model is told so and asked again, up to four
+asks per slot; only if all four repeat is the slot filled by a random
+strategy. A reply that cannot be parsed is replaced by a heuristic mutation.
+Neither replacement is counted as an LLM proposal, and we report the share of
+slots filled by a valid LLM proposal. \todo{Report the share and the number
+of re-asks.}
+
+\paragraph{Random search.}
+Each slot draws a template uniformly at random and each parameter uniformly
+within its bounds. It uses no feedback.
+
+\paragraph{Rule tweaking.}
+A greedy hill climber on the default 10-day rule (SMA crossover with RSI). The
+first slot is the default; each later slot perturbs the current best and
+keeps the change only if validation utility improves.
+
+\paragraph{Buy-and-hold.}
+A reference, not a search method: an equal-weight purchase at the last
+validation close, held through the test window.
+
+\section{Experimental Setup}
+
+We run every method with seeds 0--4 on each of the twelve test periods at fees
+of 0, 5, 10 and 20 basis points per fill, with 5 bps as the default. Runs are
+paired on (seed, test period, fee), giving 60 pairs per fee level.
+
+For each comparison we report the mean paired difference in test utility and
+test Sharpe ratio with a 95\% paired-$t$ interval, a bootstrap interval, and
+an exact sign-flip $p$-value.
+
+Seeds within a test period face the same market and are not independent
+samples of market conditions. We therefore also report a per-period analysis:
+the paired differences are averaged over seeds within each test period, and
+the twelve period means are tested with a $t$ interval and an exact sign-flip
+test. With twelve periods the smallest attainable two-sided $p$-value is
+$2/2^{12} \approx 0.0005$. We further report a cluster bootstrap that
+resamples test periods. \todo{State which analysis is the headline; the
+per-period one is the more conservative.}
+
+\section{Results}
+
+\subsection{LLM versus random search}
+\todo{Main table from results\_table.tex.}
+
+\begin{table}[t]
+  \centering
+  \begin{tabular}{lcccc}
+    \toprule
+    Method & Test utility & Test Sharpe & Ann.\ return & Max drawdown \\
+    \midrule
+    LLM            & \todo{} & \todo{} & \todo{} & \todo{} \\
+    Random search  & \todo{} & \todo{} & \todo{} & \todo{} \\
+    Rule tweaking  & \todo{} & \todo{} & \todo{} & \todo{} \\
+    Buy-and-hold   & \todo{} & \todo{} & \todo{} & \todo{} \\
+    \bottomrule
+  \end{tabular}
+  \caption{Test metrics of each run's validation winner at 5 bps, mean $\pm$
+  standard deviation over 5 seeds and 12 test periods.}
+  \label{tab:main}
+\end{table}
+
+\todo{Paired differences LLM minus random, with intervals and $p$-values,
+for both the seed-paired and the per-period analysis. State plainly whether
+each interval includes zero.}
+
+\subsection{Search efficiency}
+\todo{Learning-curve figure: best validation utility against number of
+strategies evaluated, per method.}
+
+\subsection{Sensitivity to fees}
+\todo{Does the ranking of methods change between 0 and 20 bps?}
+
+\subsection{Effect of selecting on the test window}
+\todo{Optional: how much the reported score rises under test-set selection.}
+
+\section{Limitations}
+
+The universe is 15 large stocks that survived to the end of the sample, so
+results carry survivorship bias. The data are daily closes from a free
+source, so fills are at the next close rather than the next open. We test one
+LLM, one horizon and a template space of six strategy families; the LLM
+chooses among templates and parameters and does not write new signal code.
+Each test window is 63 days, and twelve windows spanning three years cannot
+represent all market regimes. The utility metric assigns 0.25 to a strategy
+that never trades, which sets a floor that a poor active strategy can fall
+below. The results are historical backtests, not live trading.
+
+\section{Conclusion}
+
+\todo{Write after the results: what the comparison shows, and what it implies
+for how LLM trading agents should be evaluated.}
+
+\begin{thebibliography}{9}
+
+\bibitem{yang2023fingpt}
+H.~Yang, X.-Y.~Liu, and C.~D.~Wang.
+\newblock FinGPT: Open-source financial large language models.
+\newblock arXiv:2306.06031, 2023.
+
+\bibitem{yu2023finmem}
+Y.~Yu, H.~Li, Z.~Chen, Y.~Jiang, Y.~Li, et al.
+\newblock FinMem: A performance-enhanced LLM trading agent with layered
+memory and character design.
+\newblock arXiv:2311.13743, 2023.
+
+\bibitem{zhang2024finagent}
+W.~Zhang, L.~Zhao, H.~Xia, S.~Sun, J.~Sun, M.~Qin, X.~Li, Y.~Zhao, Y.~Zhao,
+X.~Cai, L.~Zheng, X.~Wang, and B.~An.
+\newblock A multimodal foundation agent for financial trading: Tool-augmented,
+diversified, and generalist.
+\newblock In \emph{Proceedings of the 30th ACM SIGKDD Conference on Knowledge
+Discovery and Data Mining}, pages 4314--4325, 2024.
+
+\bibitem{xiao2024tradingagents}
+Y.~Xiao, E.~Sun, D.~Luo, and W.~Wang.
+\newblock TradingAgents: Multi-agents LLM financial trading framework.
+\newblock arXiv:2412.20138, 2024.
+
+\bibitem{lopezlira2023chatgpt}
+A.~Lopez-Lira and Y.~Tang.
+\newblock Can ChatGPT forecast stock price movements? Return predictability
+and large language models.
+\newblock arXiv:2304.07619, 2023.
+
+\bibitem{glasserman2023lookahead}
+P.~Glasserman and C.~Lin.
+\newblock Assessing look-ahead bias in stock return predictions generated by
+GPT sentiment analysis.
+\newblock arXiv:2309.17322, 2023.
+
+\bibitem{bailey2017pbo}
+D.~H.~Bailey, J.~M.~Borwein, M.~L\'opez de Prado, and Q.~J.~Zhu.
+\newblock The probability of backtest overfitting.
+\newblock \emph{Journal of Computational Finance}, 20(4), 2017.
+
+\bibitem{bailey2014dsr}
+D.~H.~Bailey and M.~L\'opez de Prado.
+\newblock The deflated Sharpe ratio: Correcting for selection bias, backtest
+overfitting and non-normality.
+\newblock SSRN 2460551, 2014.
+
+\bibitem{bergstra2012random}
+J.~Bergstra and Y.~Bengio.
+\newblock Random search for hyper-parameter optimization.
+\newblock \emph{Journal of Machine Learning Research}, 13:281--305, 2012.
+
+\end{thebibliography}
+
+\end{document}

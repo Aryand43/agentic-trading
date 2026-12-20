@@ -296,6 +296,13 @@ def load_baseline_outputs(dirs: Iterable[Path]) -> LoadedResults:
             f.parent for f in sorted(d.rglob("summary.csv"))
             if f.parent == d or (f.parent / "iterations.csv").exists() or (f.parent / "manifest.json").exists()
         ]
+        # A folder whose subfolders also hold results is a combined copy of
+        # them (run_fee_sweep writes one per sweep): read only the leaves, or
+        # every run would be counted twice.
+        leaves = [f for f in found if not any(o != f and f in o.parents for o in found)]
+        for folder in sorted(set(found) - set(leaves)):
+            warnings.append(f"{folder}: skipped combined summary.csv; read its subfolders instead")
+        found = leaves
         if not found:
             warnings.append(f"{d}: no baseline summary.csv found")
         for folder in found:

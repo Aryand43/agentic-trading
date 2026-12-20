@@ -754,18 +754,21 @@ def run_horizon_agent(
                     "source": hyp.source,
                 },
                 indent=2,
-            )
+            ),
+            encoding="utf-8",
         )
         (iter_dir / "metrics.json").write_text(
             json.dumps(
                 {"train": train_m, "val": val_m, "test": test_m, "utility": util, "val_utility": val_util},
                 indent=2,
-            )
+            ),
+            encoding="utf-8",
         )
-        (iter_dir / "insights.txt").write_text(insights)
-        (iter_dir / "code_hash.txt").write_text(ch)
+        (iter_dir / "insights.txt").write_text(insights, encoding="utf-8")
+        (iter_dir / "code_hash.txt").write_text(ch, encoding="utf-8")
         (iter_dir / "observation.json").write_text(
-            json.dumps(last_observation, indent=2, default=str)
+            json.dumps(last_observation, indent=2, default=str),
+            encoding="utf-8",
         )
 
         append_catalog_entry(
@@ -902,7 +905,8 @@ def run_horizon_agent(
             },
             indent=2,
             default=str,
-        )
+        ),
+        encoding="utf-8",
     )
     return summary
 
