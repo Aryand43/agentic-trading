@@ -18,6 +18,9 @@ Output in `reports/paper/results/<stamp>/`:
 | `results_by_period.csv` | Same, per test period |
 | `comparisons.md/.csv` | Paired differences with t / bootstrap / cluster CIs and exact p |
 | `learning_curves.pdf/.png/.csv` | Score so far vs strategies evaluated |
+| `test_selection.md/.tex/.csv/.pdf/.png` | How much scores inflate if the winner is picked on test instead of validation |
+| `test_selection_gap.csv` | LLM − random search under each selection rule |
+| `test_selection_runs.csv` | Both picks for every run |
 | `runs_summary.csv`, `runs_iterations.csv` | All runs and slots in one schema |
 | `manifest.json` | Inputs and warnings |
 
@@ -27,5 +30,6 @@ Notes:
 - With n pairs the exact p cannot go below 2/2ⁿ (0.0625 for 5), so use several test periods.
 - Bootstrap CIs need at least 10 pairs, and cluster CIs at least 5 periods.
 - `comparisons.md` also has a per-period check: seeds are averaged within each test period, so each period counts once (seeds sharing a period aren't independent).
+- `test_selection` changes only which strategy is picked from the same runs. It does not measure the effect of feeding test results back to the proposer.
 
-Tests: `src/paper/test_results.py`.
+Tests: `src/paper/test_results.py`, `src/paper/test_selection_inflation.py`.

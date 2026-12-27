@@ -1,4 +1,4 @@
-"""Paper results: main table, paired CIs, learning curves.
+"""Paper results: main table, paired CIs, learning curves, test-set selection.
 
     python -m examples.make_paper_results --llm-runs <runs> --baselines <baseline outputs>
 
@@ -30,6 +30,14 @@ from src.paper.results_stats import (
     results_table,
     results_table_latex,
     results_table_markdown,
+)
+from src.paper.selection_inflation import (
+    gap_table,
+    inflation_latex,
+    inflation_markdown,
+    inflation_runs,
+    inflation_table,
+    plot_inflation,
 )
 
 
@@ -146,6 +154,19 @@ def main(argv: list[str] | None = None) -> Path:
         curves = curve_table(data.iterations, level=args.level)
         curves.to_csv(out / "learning_curves.csv", index=False)
         figures = [str(pth) for pth in plot_learning_curves(curves, data.summary, out / "learning_curves")]
+
+        inflated = inflation_runs(data.iterations)
+        if not inflated.empty:
+            infl = inflation_table(inflated, level=args.level)
+            gaps = gap_table(inflated, level=args.level)
+            inflated.to_csv(out / "test_selection_runs.csv", index=False)
+            infl.to_csv(out / "test_selection.csv", index=False)
+            if not gaps.empty:
+                gaps.to_csv(out / "test_selection_gap.csv", index=False)
+            (out / "test_selection.md").write_text(
+                inflation_markdown(infl, gaps, level=args.level), encoding="utf-8")
+            (out / "test_selection.tex").write_text(inflation_latex(infl), encoding="utf-8")
+            figures += [str(pth) for pth in plot_inflation(infl, out / "test_selection")]
 
     manifest = {
         "created_at": stamp,
