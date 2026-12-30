@@ -1,143 +1,162 @@
+import clsx from 'clsx'
 import { HINTS } from '../content/hints'
-import { num, pct, signedPct } from '../lib/format'
+import { horizonName, num, pct, signedNum, signedPct } from '../lib/format'
 import type { PipelineResult } from '../types/pipeline'
-import { ConvictionChart } from './ConvictionChart'
-import { HorizonGrid } from './HorizonGrid'
-import { WeightsChart } from './WeightsChart'
-import { Callout } from './ui'
-import { Hint } from './Hint'
+import { Callout, Heading, SplitBar, StatRow, rowClass, tableClass, thClass } from './ui'
 
-function Stat({ label, value, hint, tone }: { label: string; value: string; hint: string; tone?: string }) {
-  return (
-    <div className="bg-white px-3 py-2.5">
-      <Hint text={hint}>
-        <p className="cursor-help text-[10px] font-medium uppercase tracking-wide text-muted">
-          {label}
-        </p>
-      </Hint>
-      <p className={`mt-0.5 font-mono text-base font-semibold tabular-nums ${tone ?? 'text-ink'}`}>
-        {value}
-      </p>
-    </div>
-  )
+const sum = (values: number[]) => values.reduce((a, b) => a + b, 0)
+
+/** Green for buy, red for sell, stronger with the vote. Text flips to white on dark cells. */
+function voteStyle(v: number) {
+  const strength = Math.round(Math.min(1, Math.abs(v)) * 100)
+  if (strength < 5) return { background: 'var(--color-mist)' }
+  const base = v > 0 ? 'var(--color-up)' : 'var(--color-down)'
+  return {
+    background: `color-mix(in srgb, ${base} ${Math.max(12, strength)}%, white)`,
+    color: strength > 62 ? '#fff' : 'var(--color-ink)',
+  }
 }
 
-/** The live snapshot: what the book would hold right now.
- *
- *  Volatility numbers here come in two different units. Portfolio and target
- *  vol are per-bar figures the engine compares directly; the per-ticker values
- *  are sizing inputs on a different scaling. They used to sit in one flat row
- *  of four-decimal numbers that invited exactly the wrong comparison.
- */
+/** What the strategies would hold as of the last close. */
 export function LiveBook({ data }: { data: PipelineResult }) {
-  const portAnn = data.portfolio_volatility_annualized
-  const targetAnn = data.target_volatility_annualized
-  const gross = data.gross_exposure ?? Object.values(data.weights).reduce((a, w) => a + Math.abs(w), 0)
-  const net = data.net_exposure ?? Object.values(data.weights).reduce((a, w) => a + w, 0)
-  const longs = Object.values(data.weights).filter((w) => w > 0).length
-  const shorts = Object.values(data.weights).filter((w) => w < 0).length
+  const weights = Object.values(data.weights)
+  const gross = data.gross_exposure ?? sum(weights.map(Math.abs))
+  const net = data.net_exposure ?? sum(weights)
+  const vol = data.portfolio_volatility_annualized
+  const target = data.target_volatility_annualized
+
+  const lean =
+    gross < 0.005
+      ? null
+      : Math.abs(net) < 0.02
+        ? 'evenly balanced'
+        : `${Math.abs(net) < gross / 2 ? 'slightly' : 'mostly'} ${net > 0 ? 'long' : 'short'}`
+  const title = lean ? `${pct(gross, 0)} invested, and ${lean}` : 'Nothing to hold today'
+  let sub = ''
+  if (vol != null && target != null && lean) {
+    const moving = `These stocks are moving at ${pct(vol)} a year against a target of ${pct(target)}`
+    sub =
+      vol > target * 1.02
+        ? `${moving}, so positions are smaller.`
+        : vol < target * 0.98
+          ? `${moving}, so positions are larger.`
+          : `${moving}.`
+  }
+  const widest = Math.max(...weights.map(Math.abs), 0.0001)
 
   return (
-    <div className="space-y-6">
+    <>
+      <h1 className="text-[32px] leading-tight font-extrabold tracking-tight text-balance">{title}</h1>
+      <p className="mt-1.5 text-lg text-muted">{sub}</p>
       {data.leverage_capped ? (
-        <Callout tone="warn" title="Book is at the 2× leverage cap">
-          The target volatility is far above what this basket realizes, so sizing was clamped and
-          gross exposure no longer follows your setting. Lower the target to size the book properly.
-        </Callout>
+        <div className="mt-4">
+          <Callout tone="warn" title="Positions are at the 2× limit">
+            The target volatility is far above how much these stocks move. Lower it to size positions
+            properly.
+          </Callout>
+        </div>
       ) : null}
 
-      <dl className="grid grid-cols-2 gap-px overflow-hidden rounded-lg border border-line bg-line sm:grid-cols-4">
-        <Stat
-          label="Gross exposure"
-          value={pct(gross)}
-          hint="Sum of absolute weights — how much capital is deployed, longs and shorts together."
+      <div className="mt-6 space-y-9">
+        <StatRow
+          stats={[
+            { label: 'Total invested', value: pct(gross), sub: 'Longs plus shorts' },
+            { label: 'Net position', value: signedPct(net), sub: 'Longs minus shorts' },
+            { label: 'Current volatility', value: pct(vol), sub: 'A year', hint: HINTS.portfolioVol },
+            { label: 'Target volatility', value: pct(target), sub: 'A year', hint: HINTS.targetVol },
+          ]}
         />
-        <Stat
-          label="Net exposure"
-          value={signedPct(net)}
-          hint="Longs minus shorts — the book's directional tilt."
-          tone={net >= 0 ? 'text-teal' : 'text-rose'}
-        />
-        <Stat
-          label="Portfolio vol"
-          value={portAnn != null ? pct(portAnn) : num(data.portfolio_volatility, 4)}
-          hint={HINTS.portfolioVol}
-        />
-        <Stat
-          label="Target vol"
-          value={targetAnn != null ? pct(targetAnn) : num(data.target_volatility, 4)}
-          hint={HINTS.targetVol}
-        />
-      </dl>
 
-      <p className="font-mono text-[11px] text-muted">
-        {longs} long
-        {longs === 1 ? '' : 's'}
-        <span className="mx-1.5 text-line">·</span>
-        {shorts} short
-        {shorts === 1 ? '' : 's'}
-        {portAnn != null ? (
-          <>
-            <span className="mx-1.5 text-line">·</span>
-            volatility shown annualized
-          </>
-        ) : null}
-      </p>
-
-      <div className="grid gap-6 lg:grid-cols-2">
-        <div>
-          <Hint text={HINTS.conviction}>
-            <h3 className="mb-2 cursor-help text-xs font-medium uppercase tracking-wide text-muted">
-              Conviction
-            </h3>
-          </Hint>
-          <ConvictionChart conviction={data.conviction} />
-        </div>
-        <div>
-          <Hint text={HINTS.weights}>
-            <h3 className="mb-2 cursor-help text-xs font-medium uppercase tracking-wide text-muted">
-              Weights
-            </h3>
-          </Hint>
-          <WeightsChart weights={data.weights} />
-        </div>
-      </div>
-
-      <div>
-        <Hint text={HINTS.horizonSignals}>
-          <h3 className="mb-2 cursor-help text-xs font-medium uppercase tracking-wide text-muted">
-            Horizon votes
-          </h3>
-        </Hint>
-        <HorizonGrid
-          tickers={data.tickers}
-          horizons={data.horizons}
-          signals={data.signals}
-        />
-      </div>
-
-      <div>
-        <h3 className="mb-2 text-xs font-medium uppercase tracking-wide text-muted">
-          Per-ticker risk (sizing input)
-        </h3>
-        <div className="flex flex-wrap gap-x-8 gap-y-3">
-          {Object.entries(data.volatilities).map(([ticker, vol]) => (
-            <div key={ticker}>
-              <Hint text={HINTS.tickerVol(ticker)}>
-                <p className="cursor-help text-[11px] font-medium uppercase tracking-[0.14em] text-muted">
-                  {ticker}
-                </p>
-              </Hint>
-              <p className="mt-0.5 font-mono text-sm font-medium tabular-nums">{num(vol, 4)}</p>
-            </div>
-          ))}
-        </div>
-        {data.volatility_basis ? (
-          <p className="mt-2 max-w-2xl text-[11px] leading-relaxed text-muted">
-            {data.volatility_basis}
+        <section>
+          <Heading aside="Bars to the right mean buy, to the left mean sell">Positions</Heading>
+          <table className={tableClass}>
+            <thead>
+              <tr className={rowClass}>
+                <th scope="col" className={thClass}>
+                  Stock
+                </th>
+                <th scope="col" className={clsx(thClass, 'text-right')}>
+                  Volatility*
+                </th>
+                <th scope="col" className={thClass} colSpan={2} title={HINTS.conviction}>
+                  Conviction, from −1 to +1
+                </th>
+                <th scope="col" className={clsx(thClass, 'pl-8')} colSpan={2}>
+                  Share of the account
+                </th>
+              </tr>
+            </thead>
+            <tbody>
+              {data.tickers.map((t) => {
+                const weight = data.weights[t] ?? 0
+                const conviction = data.conviction[t] ?? 0
+                return (
+                  <tr key={t} className={rowClass}>
+                    <th scope="row" className="py-3 pr-4 text-base font-bold">
+                      {t}
+                    </th>
+                    <td className="w-24 py-3 pr-4 text-right">{num(data.volatilities[t], 3)}</td>
+                    <td className="w-[28%] py-3">
+                      <SplitBar share={conviction} />
+                    </td>
+                    <td className="w-20 py-3 text-right">{signedNum(conviction)}</td>
+                    <td className="w-[30%] py-3 pl-8">
+                      <SplitBar share={weight / widest} />
+                    </td>
+                    <td className="w-32 py-3 text-right">
+                      <span className="font-bold">{signedPct(weight)}</span>{' '}
+                      <span className="inline-block w-11 text-muted">
+                        {weight > 0 ? 'Long' : weight < 0 ? 'Short' : 'None'}
+                      </span>
+                    </td>
+                  </tr>
+                )
+              })}
+            </tbody>
+          </table>
+          <p className="mt-2.5 text-sm text-muted">
+            * Used to size each position: the higher it is, the smaller the position. It&apos;s on a different
+            scale from the yearly figures above, so only compare stocks with each other.
           </p>
-        ) : null}
+        </section>
+
+        <section>
+          <Heading hint={HINTS.votes} aside="Green is buy, red is sell">
+            How each holding period votes
+          </Heading>
+          <div className="overflow-x-auto">
+            <table className="w-full min-w-[640px] border-separate border-spacing-1 text-center text-[15px]">
+              <thead>
+                <tr>
+                  <th />
+                  {data.horizons.map((h) => (
+                    <th key={h} scope="col" className="pb-1 text-sm font-medium whitespace-nowrap text-muted">
+                      {horizonName(h)}
+                    </th>
+                  ))}
+                </tr>
+              </thead>
+              <tbody>
+                {data.tickers.map((t) => (
+                  <tr key={t}>
+                    <th scope="row" className="pr-4 text-left text-base font-bold">
+                      {t}
+                    </th>
+                    {data.horizons.map((h) => {
+                      const v = (data.signals[t]?.[h] ?? 0) + 0
+                      return (
+                        <td key={h} className="h-12 min-w-20 rounded-md font-semibold" style={voteStyle(v)}>
+                          {Math.abs(v) < 0.005 ? '0.00' : signedNum(v)}
+                        </td>
+                      )
+                    })}
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </section>
       </div>
-    </div>
+    </>
   )
 }

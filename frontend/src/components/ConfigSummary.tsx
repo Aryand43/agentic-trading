@@ -1,4 +1,4 @@
-import { pct } from '../lib/format'
+import { horizonName, pct } from '../lib/format'
 import { defaultStrategyId } from '../lib/validation'
 import type { BacktestRequest, DeskMeta } from '../types/pipeline'
 
@@ -27,75 +27,81 @@ export function ConfigSummary({ request, meta }: { request: BacktestRequest; met
   const custom = Boolean(request.start_date && request.end_date)
   const warmup = request.warmup_bars ?? meta?.limits?.warmup_bars ?? 260
   const exitSource = request.horizon_params
-    ? 'per horizon'
+    ? 'Set for each holding period'
     : request.take_profit_pct != null || request.stop_loss_pct != null
-      ? 'global override'
-      : 'engine default'
+      ? 'Same for all'
+      : 'Default'
 
   const facts: [string, string][] = [
-    ['Window', custom ? `${request.start_date} → ${request.end_date}` : `last ${request.period}`],
-    [
-      'Warm-up',
-      `${warmup} bars per ticker${custom ? ', loaded before start' : ', taken from the window'}`,
-    ],
-    ['Universe', request.tickers?.length ? request.tickers.join(', ') : 'backend default'],
-    ['Execution', 'signal at close T → fill at T+1 open'],
-    ['Sides', request.side_mode ?? 'engine default'],
-    ['Rebalance', request.rebalance_every ? `every ${request.rebalance_every} days` : 'engine default'],
+    ['Window', custom ? `${request.start_date} to ${request.end_date}` : `last ${request.period}`],
+    ['Warm-up', `${warmup} days per stock${custom ? ', loaded before start' : ', taken from the window'}`],
+    ['Stocks', request.tickers?.length ? request.tickers.join(', ') : 'Default'],
+    ['Execution', 'Signal at the close, trade at the next open'],
+    ['Sides', request.side_mode ?? 'Default'],
+    ['Rebalance', request.rebalance_every ? `every ${request.rebalance_every} days` : 'Default'],
     [
       'Costs',
       request.cost_bps == null && request.slippage_bps == null
-        ? 'engine default'
+        ? 'Default'
         : `${request.cost_bps ?? 'default'} bps + ${request.slippage_bps ?? 'default'} bps slippage`,
     ],
     ['Exits', exitSource],
   ]
 
   return (
-    <div className="rounded-lg border border-line bg-fog/40 px-3 py-3" data-testid="config-summary">
-      <p className="text-[11px] font-medium uppercase tracking-[0.08em] text-muted">
-        Active configuration
-      </p>
-      <dl className="mt-2 grid grid-cols-1 gap-x-4 gap-y-1 text-[12px] sm:grid-cols-2 lg:grid-cols-4">
+    <div className="" data-testid="config-summary">
+      <dl className="mt-2 grid grid-cols-1 gap-x-4 gap-y-3 text-[15px] sm:grid-cols-2 lg:grid-cols-4">
         {facts.map(([label, value]) => (
           <div key={label} className="min-w-0">
-            <dt className="text-[10px] uppercase tracking-wide text-muted">{label}</dt>
-            <dd className="truncate font-mono text-ink" title={value}>
+            <dt className="text-sm text-muted">{label}</dt>
+            <dd className="font-semibold text-ink" title={value}>
               {value}
             </dd>
           </div>
         ))}
       </dl>
       {horizons.length ? (
-        <div className="mt-3 overflow-x-auto">
-          <table className="w-full min-w-[540px] text-left text-[12px]">
+        <div className="mt-6 overflow-x-auto">
+          <table className="w-full min-w-[540px] text-left text-[15px]">
             <thead>
-              <tr className="border-b border-line text-[10px] uppercase tracking-wide text-muted">
-                <th scope="col" className="pb-1 pr-3 font-medium">Horizon</th>
-                <th scope="col" className="pb-1 pr-3 font-medium">Strategy</th>
-                <th scope="col" className="pb-1 pr-3 text-right font-medium">Holding</th>
-                <th scope="col" className="pb-1 pr-3 text-right font-medium">Take profit</th>
-                <th scope="col" className="pb-1 text-right font-medium">Stop loss</th>
+              <tr className="border-b border-line text-sm text-muted">
+                <th scope="col" className="pb-1 pr-3 font-medium">
+                  Held for
+                </th>
+                <th scope="col" className="pb-1 pr-3 font-medium">
+                  Strategy
+                </th>
+                <th scope="col" className="pb-1 pr-3 text-right font-medium">
+                  Days held
+                </th>
+                <th scope="col" className="pb-1 pr-3 text-right font-medium">
+                  Take profit
+                </th>
+                <th scope="col" className="pb-1 text-right font-medium">
+                  Stop loss
+                </th>
               </tr>
             </thead>
-            <tbody className="font-mono tabular-nums">
+            <tbody className="tabular-nums">
               {horizons.map((h) => {
                 const d = defaults.get(h)
                 const selected = request.strategies?.[h]
                 const strategy = selected?.length
                   ? selected.map((s) => strategyName(s.strategy_id)).join(' + ')
                   : strategyName(d?.strategy_id ?? defaultStrategyId(h))
-                const tp = request.horizon_params?.[h]?.take_profit_pct ?? request.take_profit_pct ?? d?.take_profit_pct
-                const sl = request.horizon_params?.[h]?.stop_loss_pct ?? request.stop_loss_pct ?? d?.stop_loss_pct
+                const tp =
+                  request.horizon_params?.[h]?.take_profit_pct ??
+                  request.take_profit_pct ??
+                  d?.take_profit_pct
+                const sl =
+                  request.horizon_params?.[h]?.stop_loss_pct ?? request.stop_loss_pct ?? d?.stop_loss_pct
                 return (
-                  <tr key={h} className="border-b border-line/60 last:border-0">
-                    <td className="py-1 pr-3 text-ink">{h}</td>
-                    <td className="max-w-[18rem] truncate py-1 pr-3 font-sans" title={strategy}>
+                  <tr key={h} className="border-b border-line last:border-0">
+                    <td className="py-1 pr-3 text-ink">{horizonName(h)}</td>
+                    <td className="max-w-[18rem] truncate py-1 pr-3" title={strategy}>
                       {strategy}
                     </td>
-                    <td className="py-1 pr-3 text-right">
-                      {d?.holding_bars ?? FALLBACK_HOLDING[h] ?? '—'} bars
-                    </td>
+                    <td className="py-1 pr-3 text-right">{d?.holding_bars ?? FALLBACK_HOLDING[h] ?? '—'}</td>
                     <td className="py-1 pr-3 text-right">{level(tp)}</td>
                     <td className="py-1 text-right">{level(sl)}</td>
                   </tr>

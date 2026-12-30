@@ -1,18 +1,18 @@
 import { Fragment, useMemo, useState } from 'react'
 import { formatDiagnostics, isSuppressed, signalStatusInfo, strategyLabel } from '../lib/audit'
-import { downloadCsv, humanize, pct, signedNum } from '../lib/format'
+import { downloadCsv, horizonName, humanize, pct, shortDay, signedNum } from '../lib/format'
 import type { DeskMeta, SignalEventRow } from '../types/pipeline'
 import { ComponentsTable, DetailList } from './AuditDetail'
-import { GhostButton, inputClass } from './ui'
+import { GhostButton, filterClass } from './ui'
 
 const PAGE_SIZE = 20
 
 const STATUS_CLASS: Record<string, string> = {
-  traded: 'text-teal',
+  traded: 'text-ai',
   held: 'text-ink',
   neutral: 'text-muted',
-  filtered: 'text-amber-700',
-  entry_rejected: 'text-rose',
+  filtered: 'text-[#8a5a00]',
+  entry_rejected: 'text-down',
 }
 
 function eventKey(e: SignalEventRow): string {
@@ -94,36 +94,36 @@ export function SignalEventsTable({
       <div className="flex flex-wrap items-center gap-2">
         <select
           aria-label="Filter signal ticker"
-          className={`${inputClass} h-8 w-auto`}
+          className={filterClass}
           value={ticker}
           onChange={(e) => {
             setTicker(e.target.value)
             setPage(0)
           }}
         >
-          <option value="">All tickers</option>
+          <option value="">All stocks</option>
           {tickers.map((t) => (
             <option key={t} value={t}>{t}</option>
           ))}
         </select>
         <select
           aria-label="Filter signal horizon"
-          className={`${inputClass} h-8 w-auto`}
+          className={filterClass}
           value={horizon}
           onChange={(e) => {
             setHorizon(e.target.value)
             setPage(0)
           }}
         >
-          <option value="">All horizons</option>
+          <option value="">All holding periods</option>
           {horizons.map((h) => (
-            <option key={h} value={h}>{h}</option>
+            <option key={h} value={h}>{horizonName(h)}</option>
           ))}
         </select>
         {hasStatus ? (
           <select
             aria-label="Filter signal status"
-            className={`${inputClass} h-8 w-auto`}
+            className={filterClass}
             value={status}
             onChange={(e) => {
               setStatus(e.target.value)
@@ -136,7 +136,7 @@ export function SignalEventsTable({
             ))}
           </select>
         ) : null}
-        <span className="text-xs text-muted">{filtered.length} events</span>
+        <span className="text-sm text-muted">{filtered.length} signals</span>
         <div className="ml-auto">
           <GhostButton onClick={exportCsv} disabled={!filtered.length}>
             Export CSV
@@ -159,14 +159,14 @@ export function SignalEventsTable({
                   setStatus(on ? '' : s)
                   setPage(0)
                 }}
-                className={`inline-flex items-center gap-1.5 rounded-full border px-2 py-0.5 text-[11px] transition ${
-                  on ? 'border-teal/40 bg-teal-soft/50' : 'border-line bg-white hover:border-muted/40'
+                className={`inline-flex items-center gap-1.5 rounded-full border px-2 py-0.5 text-sm transition ${
+                  on ? 'border-ai bg-soft' : 'border-line bg-white hover:border-muted/40'
                 }`}
               >
                 <span className={isSuppressed(s) ? 'text-muted' : STATUS_CLASS[s] ?? 'text-ink'}>
                   {info.label}
                 </span>
-                <span className="font-mono text-muted">{count}</span>
+                <span className="text-muted">{count}</span>
               </button>
             )
           })}
@@ -174,21 +174,21 @@ export function SignalEventsTable({
       ) : null}
 
       <div className="overflow-x-auto">
-        <table className="w-full min-w-[860px] text-left text-sm" data-testid="signal-events-table">
+        <table className="w-full min-w-[860px] text-left text-[15px]" data-testid="signal-events-table">
           <thead>
-            <tr className="border-b border-line text-[11px] uppercase tracking-wide text-muted">
+            <tr className="border-b border-line text-sm text-muted">
               <th scope="col" className="pb-2 pr-3 font-medium">Date</th>
-              <th scope="col" className="pb-2 pr-3 font-medium">Ticker</th>
-              <th scope="col" className="pb-2 pr-3 font-medium">Horizon</th>
+              <th scope="col" className="pb-2 pr-3 font-medium">Stock</th>
+              <th scope="col" className="pb-2 pr-3 font-medium">Held for</th>
               <th scope="col" className="pb-2 pr-3 font-medium">Strategy</th>
               <th scope="col" className="pb-2 pr-3 font-medium">Outcome</th>
               <th scope="col" className="pb-2 pr-3 font-medium">Side</th>
               <th scope="col" className="pb-2 pr-3 text-right font-medium">Score</th>
               <th scope="col" className="pb-2 pr-3 text-right font-medium">Conviction</th>
-              <th scope="col" className="pb-2 text-right font-medium">Weight</th>
+              <th scope="col" className="pb-2 text-right font-medium">Position</th>
             </tr>
           </thead>
-          <tbody className="font-mono text-[12px] tabular-nums">
+          <tbody className="text-sm">
             {visible.map((e) => {
               const key = eventKey(e)
               const open = expanded === key
@@ -199,8 +199,8 @@ export function SignalEventsTable({
                   <tr
                     tabIndex={0}
                     aria-expanded={open}
-                    className={`cursor-pointer border-b border-line/70 transition last:border-0 hover:bg-mist/50 focus:bg-mist/50 focus:outline-none ${
-                      open ? 'bg-teal-soft/30' : ''
+                    className={`cursor-pointer border-b border-line transition last:border-0 hover:bg-side focus:bg-side focus:outline-none ${
+                      open ? 'bg-soft' : ''
                     } ${suppressed ? 'text-muted' : ''}`}
                     onClick={() => setExpanded(open ? null : key)}
                     onKeyDown={(ev) => {
@@ -210,16 +210,16 @@ export function SignalEventsTable({
                       }
                     }}
                   >
-                    <td className="py-2 pr-3">{e.date}</td>
+                    <td className="py-2 pr-3 whitespace-nowrap">{shortDay(e.date)}</td>
                     <td className="py-2 pr-3 font-medium text-ink">{e.ticker}</td>
-                    <td className="py-2 pr-3">{e.horizon}</td>
-                    <td className="max-w-[12rem] truncate py-2 pr-3 font-sans" title={e.strategy_version ?? undefined}>
+                    <td className="py-2 pr-3 whitespace-nowrap">{horizonName(e.horizon)}</td>
+                    <td className="max-w-[12rem] truncate py-2 pr-3" title={e.strategy_version ?? undefined}>
                       {strategyLabel(e)}
                       {e.components?.length ? (
-                        <span className="ml-1 font-mono text-[10px] text-muted">×{e.components.length}</span>
+                        <span className="ml-1 text-sm text-muted">×{e.components.length}</span>
                       ) : null}
                     </td>
-                    <td className="py-2 pr-3 font-sans" title={e.detail ?? info?.description}>
+                    <td className="py-2 pr-3" title={e.detail ?? info?.description}>
                       <span className={suppressed ? 'text-muted' : STATUS_CLASS[e.status ?? ''] ?? 'text-ink'}>
                         {info?.label ?? '—'}
                       </span>
@@ -227,7 +227,7 @@ export function SignalEventsTable({
                     <td className="py-2 pr-3">{humanize(e.signal_side).toLowerCase()}</td>
                     <td
                       className={`py-2 pr-3 text-right ${
-                        suppressed ? '' : e.signal_value >= 0 ? 'text-teal' : 'text-rose'
+                        suppressed ? '' : e.signal_value >= 0 ? 'text-up' : 'text-down'
                       }`}
                     >
                       {suppressed ? '—' : signedNum(e.signal_value, 3)}
@@ -236,11 +236,11 @@ export function SignalEventsTable({
                     <td className="py-2 text-right">{pct(e.weight, 2)}</td>
                   </tr>
                   {open ? (
-                    <tr className="border-b border-line/70 bg-fog/40">
-                      <td colSpan={9} className="px-3 py-3 font-sans" data-testid="signal-detail">
+                    <tr className="border-b border-line bg-side">
+                      <td colSpan={9} className="px-3 py-3" data-testid="signal-detail">
                         <div className="space-y-3">
                           {info ? (
-                            <p className="text-[12px] leading-relaxed text-muted">
+                            <p className="text-sm leading-relaxed text-muted">
                               <span className="text-ink">{info.label}:</span> {info.description}
                               {e.detail ? ` — ${e.detail}` : ''}
                             </p>
@@ -276,8 +276,8 @@ export function SignalEventsTable({
       </div>
 
       {pageCount > 1 ? (
-        <div className="flex items-center justify-between gap-3 text-xs text-muted">
-          <span className="font-mono">
+        <div className="flex items-center justify-between gap-3 text-sm text-muted">
+          <span >
             {safePage * PAGE_SIZE + 1}–{Math.min(filtered.length, (safePage + 1) * PAGE_SIZE)} of{' '}
             {filtered.length}
           </span>
@@ -285,7 +285,7 @@ export function SignalEventsTable({
             <GhostButton onClick={() => setPage((p) => Math.max(0, p - 1))} disabled={safePage === 0}>
               Previous
             </GhostButton>
-            <span className="font-mono">
+            <span >
               {safePage + 1}/{pageCount}
             </span>
             <GhostButton
@@ -299,7 +299,7 @@ export function SignalEventsTable({
       ) : null}
 
       {truncated ? (
-        <p className="font-mono text-[11px] text-muted">
+        <p className="text-sm text-muted">
           Response capped at {events.length} events — see signals.json in the run directory for
           the rest.
         </p>

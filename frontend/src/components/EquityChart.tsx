@@ -3,7 +3,6 @@ import {
   Area,
   CartesianGrid,
   ComposedChart,
-  Legend,
   Line,
   ReferenceLine,
   ResponsiveContainer,
@@ -13,17 +12,17 @@ import {
   YAxis,
 } from 'recharts'
 import { exitReasonInfo } from '../lib/audit'
-import { humanize, money, pct, signedMoney } from '../lib/format'
-import { SERIES_COLORS, TONE, seriesColor } from '../lib/palette'
+import { money, monthYear, pct, shortDay, signedMoney } from '../lib/format'
+import { SERIES_COLORS, TONE, seriesColor, seriesName } from '../lib/palette'
 import type { EquityPoint, TradeAuditRow } from '../types/pipeline'
 import { SegmentedControl, Toggle } from './ui'
 
 const MARKER_COLORS: Record<string, string> = {
   buy: TONE.up,
   sell: TONE.down,
-  take_profit: '#0e7490',
-  stop_loss: '#9f1239',
-  exit: '#a16207',
+  take_profit: '#0f8f7e',
+  stop_loss: '#7d1620',
+  exit: '#7a8395',
 }
 
 type Scale = 'capital' | 'indexed' | 'drawdown'
@@ -56,7 +55,8 @@ export function EquityChart({
   effectiveStart,
 }: Props) {
   const [scale, setScale] = useState<Scale>('capital')
-  const [showTrades, setShowTrades] = useState(true)
+  // Off by default: hundreds of markers hide the strategy line.
+  const [showTrades, setShowTrades] = useState(false)
 
   const series = useMemo(
     () => ['strategy', ...Object.keys(baselineCurves)],
@@ -91,7 +91,10 @@ export function EquityChart({
       }
     }
 
-    const rows = Array.from(byDate.values()).sort((a, b) => a.date.localeCompare(b.date))
+    // Nothing can trade during warm-up, so the chart starts where trading does.
+    const rows = Array.from(byDate.values())
+      .filter((r) => !effectiveStart || r.date >= effectiveStart)
+      .sort((a, b) => a.date.localeCompare(b.date))
 
     if (scale === 'drawdown') {
       for (const key of series) {
@@ -136,7 +139,7 @@ export function EquityChart({
       }
     }
     return rows
-  }, [equityCurve, baselineCurves, scale, series, tradesByDate])
+  }, [equityCurve, baselineCurves, scale, series, tradesByDate, effectiveStart])
 
   const hasBuy = data.some((row) => typeof row.buyMark === 'number')
   const hasSell = data.some((row) => typeof row.sellMark === 'number')
@@ -148,39 +151,41 @@ export function EquityChart({
     return money(v)
   }
 
+  const last = data[data.length - 1]
+
   return (
-    <div className="min-w-0 space-y-3">
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <SegmentedControl
-          size="sm"
-          ariaLabel="Chart scale"
-          value={scale}
-          onChange={setScale}
-          options={[
-            { id: 'capital', label: 'Capital', hint: 'Portfolio value in dollars.' },
-            {
-              id: 'indexed',
-              label: 'Indexed',
-              hint: 'Every series rebased to 100 at the start, so shapes are comparable regardless of starting capital.',
-            },
-            {
-              id: 'drawdown',
-              label: 'Drawdown',
-              hint: 'Percentage below each series’ own running peak — where the pain was.',
-            },
-          ]}
-        />
-        {scale === 'capital' && trades.length ? (
-          <Toggle
-            checked={showTrades}
-            onChange={setShowTrades}
-            label="Trade markers"
-            hint="Entries and exits on the strategy line, shaped by exit reason."
+    <div className="min-w-0">
+      <div className="mb-3 flex flex-wrap items-center gap-x-6 gap-y-2">
+        <h2 className="text-lg font-bold tracking-tight">Account value</h2>
+        <ul className="flex flex-wrap gap-x-5 gap-y-1 text-[15px]">
+          {series.map((key) => (
+            <li key={key} className="flex items-center gap-2">
+              <span aria-hidden className="h-1 w-4 rounded-full" style={{ background: seriesColor(key) }} />
+              <span className={key === 'strategy' ? 'font-bold' : ''}>{seriesName(key)}</span>
+              <span className="text-muted">
+                {typeof last?.[key] === 'number' ? formatValue(last[key] as number) : '—'}
+              </span>
+            </li>
+          ))}
+        </ul>
+        <div className="ml-auto flex items-center gap-5">
+          {scale === 'capital' && trades.length ? (
+            <Toggle checked={showTrades} onChange={setShowTrades} label="Show trades" />
+          ) : null}
+          <SegmentedControl
+            ariaLabel="Chart scale"
+            value={scale}
+            onChange={setScale}
+            options={[
+              { id: 'capital', label: 'Value' },
+              { id: 'indexed', label: 'Indexed', hint: 'Every line starts at 100.' },
+              { id: 'drawdown', label: 'Drawdown', hint: 'How far each line is below its own highest point.' },
+            ]}
           />
-        ) : null}
+        </div>
       </div>
 
-      <div className="relative isolate h-72 w-full min-w-0 overflow-hidden sm:h-80">
+      <div className="relative isolate h-80 w-full min-w-0 overflow-hidden xl:h-96">
         <div
           data-testid="trade-markers"
           data-buy={hasBuy ? 'true' : 'false'}
@@ -192,31 +197,26 @@ export function EquityChart({
             <CartesianGrid stroke={TONE.grid} vertical={false} />
             <XAxis
               dataKey="date"
-              tick={{ fontSize: 10, fill: TONE.axis }}
-              minTickGap={48}
+              tick={{ fontSize: 14, fill: TONE.axis }}
+              minTickGap={70}
               axisLine={false}
               tickLine={false}
-              tickFormatter={(v: string) => v.slice(0, 7)}
+              tickFormatter={monthYear}
             />
             <YAxis
-              tick={{ fontSize: 10, fill: TONE.axis }}
+              tick={{ fontSize: 14, fill: TONE.axis }}
               domain={scale === 'drawdown' ? ['auto', 0] : ['auto', 'auto']}
               axisLine={false}
               tickLine={false}
               tickFormatter={formatValue}
-              width={60}
+              width={68}
             />
             {scale === 'capital' ? (
               <ReferenceLine
                 y={initialCapital}
                 stroke={TONE.axis}
-                strokeOpacity={0.35}
-                label={{
-                  value: 'start',
-                  position: 'insideTopLeft',
-                  fontSize: 10,
-                  fill: TONE.axis,
-                }}
+                strokeOpacity={0.6}
+                strokeDasharray="4 4"
               />
             ) : null}
             {scale === 'indexed' ? (
@@ -224,19 +224,6 @@ export function EquityChart({
             ) : null}
             {scale === 'drawdown' ? (
               <ReferenceLine y={0} stroke={TONE.axis} strokeOpacity={0.35} />
-            ) : null}
-            {effectiveStart ? (
-              <ReferenceLine
-                x={effectiveStart}
-                stroke={TONE.axis}
-                strokeOpacity={0.3}
-                label={{
-                  value: 'warmup ends',
-                  position: 'insideTopRight',
-                  fontSize: 10,
-                  fill: TONE.axis,
-                }}
-              />
             ) : null}
             <Tooltip
               cursor={{ stroke: TONE.axis, strokeOpacity: 0.3 }}
@@ -249,10 +236,10 @@ export function EquityChart({
                 if (!rows.length && !nearby.length) return null
                 return (
                   <div
-                    className="max-w-xs rounded-md border border-line bg-white px-3 py-2 text-xs shadow-md"
+                    className="max-w-sm rounded-lg border border-line bg-white px-3.5 py-2.5 text-sm shadow-lg"
                     data-testid="equity-tooltip"
                   >
-                    <p className="font-medium text-ink">{date}</p>
+                    <p className="font-bold">{shortDay(date)}</p>
                     <div className="mt-1 space-y-0.5">
                       {rows.map((p) => (
                         <p key={String(p.dataKey)} className="flex items-center gap-1.5 text-muted">
@@ -261,8 +248,8 @@ export function EquityChart({
                             className="size-2 shrink-0 rounded-full"
                             style={{ background: seriesColor(String(p.dataKey)) }}
                           />
-                          <span className="text-ink">{humanize(String(p.name))}</span>
-                          <span className="ml-auto font-mono tabular-nums">
+                          <span className="text-ink">{seriesName(String(p.dataKey))}</span>
+                          <span className="ml-auto pl-4">
                             {typeof p.value === 'number' ? formatValue(p.value) : '—'}
                           </span>
                         </p>
@@ -270,9 +257,9 @@ export function EquityChart({
                     </div>
                     {nearby.slice(0, 4).map((t) => (
                       <p key={t.trade_id} className="mt-1 border-t border-line/70 pt-1 text-ink">
-                        {t.ticker} {t.signal_horizon} {t.signal_side}
-                        {t.exit_reason ? ` · ${exitReasonInfo(t.exit_reason).label.toLowerCase()}` : ''}
-                        {` · ${signedMoney(t.net_pnl)}`}
+                        {t.ticker}, {t.position_direction}
+                        {t.exit_reason ? `, ${exitReasonInfo(t.exit_reason).label.toLowerCase()}` : ''}{' '}
+                        {signedMoney(t.net_pnl)}
                       </p>
                     ))}
                     {nearby.length > 4 ? (
@@ -282,10 +269,6 @@ export function EquityChart({
                 )
               }}
             />
-            <Legend
-              formatter={(v) => humanize(String(v))}
-              wrapperStyle={{ fontSize: 12, paddingTop: 8 }}
-            />
             {scale === 'drawdown' ? (
               <Area
                 type="monotone"
@@ -294,8 +277,9 @@ export function EquityChart({
                 stroke={SERIES_COLORS.strategy}
                 fill={SERIES_COLORS.strategy}
                 fillOpacity={0.14}
-                strokeWidth={2}
+                strokeWidth={2.5}
                 dot={false}
+                isAnimationActive={false}
                 connectNulls={false}
               />
             ) : (
@@ -304,8 +288,9 @@ export function EquityChart({
                 dataKey="strategy"
                 name="strategy"
                 stroke={SERIES_COLORS.strategy}
-                strokeWidth={2}
+                strokeWidth={2.5}
                 dot={false}
+                isAnimationActive={false}
                 connectNulls={false}
               />
             )}
@@ -318,8 +303,9 @@ export function EquityChart({
                   dataKey={key}
                   name={key}
                   stroke={seriesColor(key)}
-                  strokeWidth={1.5}
+                  strokeWidth={1.75}
                   dot={false}
+                  isAnimationActive={false}
                   connectNulls={false}
                 />
               ))}

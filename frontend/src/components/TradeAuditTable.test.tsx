@@ -111,9 +111,9 @@ describe('TradeAuditTable', () => {
   it('labels exit reasons distinctly and filters from the breakdown chips', () => {
     render(<TradeAuditTable trades={[...trades, provenanceTrade]} />)
     const table = screen.getByTestId('trade-audit-table')
-    expect(table.textContent).toContain('Horizon (time) exit')
+    expect(table.textContent).toContain('Held to plan')
     expect(table.textContent).toContain('Take-profit')
-    expect(table.textContent).toContain('End-of-backtest liquidation')
+    expect(table.textContent).toContain('End of period')
     const chips = screen.getByRole('group', { name: 'Exits by reason' })
     fireEvent.click(within(chips).getByText('Take-profit'))
     expect(table.textContent).toContain('NVDA')

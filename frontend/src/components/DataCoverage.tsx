@@ -34,8 +34,8 @@ export function DataCoverage({
       <ul className="space-y-1" data-testid="data-coverage">
         {issues.map((row) => (
           <li key={row.ticker}>
-            <span className="font-mono text-ink">{row.ticker}</span>{' '}
-            <span className="rounded bg-white/70 px-1 py-0.5 text-[10px] uppercase tracking-wide text-ink">
+            <span className="text-ink">{row.ticker}</span>{' '}
+            <span className="rounded bg-white/70 px-1 py-0.5 text-sm text-ink">
               {STATUS_LABELS[row.status] ?? humanize(row.status)}
             </span>{' '}
             {row.message}
