@@ -1,18 +1,31 @@
 @import "tailwindcss";
 
 @theme {
-  --font-sans: "DM Sans", ui-sans-serif, system-ui, sans-serif;
+  --font-sans: "Schibsted Grotesk Variable", ui-sans-serif, system-ui, sans-serif;
   --font-mono: "IBM Plex Mono", ui-monospace, monospace;
-  --color-ink: #0f1c1a;
-  --color-mist: #e8eeeb;
-  --color-fog: #f5f7f6;
+  --color-ink: #10182b;
+  --color-muted: #56617a;
+  --color-line: #d8dee8;
+  --color-side: #f4f6f9;
+  --color-soft: #e5eefc;
+  --color-hatch: #c6cedb;
   --color-panel: #ffffff;
-  --color-line: #d0dbd6;
-  --color-teal: #0f766e;
-  --color-teal-soft: #ccfbf1;
-  --color-rose: #be123c;
-  --color-rose-soft: #ffe4e6;
-  --color-muted: #5c6b66;
+  --color-up: #14794f;
+  --color-down: #b4232f;
+
+  /* Players keep one colour everywhere. Checked for colour-blind readers. */
+  --color-ai: #1559c7;
+  --color-random: #c2571a;
+  --color-tweak: #1b8f68;
+  --color-market: #7a8395;
+
+  /* Names the research desk already uses, mapped to the same palette. */
+  --color-mist: #e9edf4;
+  --color-fog: #f7f8fb;
+  --color-teal: #1559c7;
+  --color-teal-soft: #e5eefc;
+  --color-rose: #b4232f;
+  --color-rose-soft: #fde8ea;
 }
 
 @layer base {
@@ -26,10 +39,14 @@
     margin: 0;
     font-family: var(--font-sans);
     color: var(--color-ink);
-    background:
-      radial-gradient(ellipse 70% 40% at 0% 0%, rgba(15, 118, 110, 0.07) 0%, transparent 55%),
-      linear-gradient(180deg, #f5f7f6 0%, #eef2f0 100%);
+    background: #fff;
     -webkit-font-smoothing: antialiased;
+  }
+
+  /* Windows shows wide scrollbars with arrows by default. */
+  * {
+    scrollbar-width: thin;
+    scrollbar-color: var(--color-hatch) transparent;
   }
 
   /* Native date controls are wide; keep them inside grid cells */
@@ -51,5 +68,42 @@
   to {
     opacity: 1;
     transform: translateY(0);
+  }
+}
+
+/* Trading lab */
+.sealed {
+  background: repeating-linear-gradient(-45deg, var(--color-hatch) 0 5px, var(--color-side) 5px 12px);
+}
+
+.chart-halo {
+  paint-order: stroke;
+  stroke: #fff;
+  stroke-width: 4px;
+}
+
+.idea-dot:focus-visible circle:last-child {
+  stroke: var(--color-ai);
+  stroke-width: 3px;
+}
+
+.period-hit:focus-visible {
+  stroke: var(--color-ai);
+  stroke-width: 3px;
+}
+
+.seal-ready {
+  animation: seal-ready 1.7s ease-in-out infinite;
+}
+
+@keyframes seal-ready {
+  50% {
+    box-shadow: 0 0 0 9px rgb(21 89 199 / 0.2);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .seal-ready {
+    animation: none;
   }
 }
