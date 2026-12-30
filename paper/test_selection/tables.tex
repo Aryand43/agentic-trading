@@ -1,0 +1,54 @@
+% PROVISIONAL: from the runs of December 2026, before any change to how the
+% test window is scored. Regenerate with examples/make_paper_results.py after a rerun.
+% Needs \usepackage{booktabs}.
+
+\begin{table}[t]
+\centering
+\small
+\begin{tabular}{l rrr rrr}
+\toprule
+ & \multicolumn{3}{c}{Utility} & \multicolumn{3}{c}{Sharpe} \\
+\cmidrule(lr){2-4}\cmidrule(lr){5-7}
+Method & Val. pick & Test pick & Inflation & Val. pick & Test pick & Inflation \\
+\midrule
+\multicolumn{7}{l}{\emph{Fees: 0 bps}} \\
+LLM proposer & $0.384$ & $0.581$ & $+0.197$ & $-0.58$ & $2.21$ & $+2.79$ \\
+Random search & $0.389$ & $0.563$ & $+0.174$ & $-0.19$ & $1.72$ & $+1.90$ \\
+Rule tweak & $0.483$ & $0.563$ & $+0.080$ & $-0.23$ & $1.71$ & $+1.93$ \\
+\midrule
+\multicolumn{7}{l}{\emph{Fees: 5 bps}} \\
+LLM proposer & $0.377$ & $0.576$ & $+0.198$ & $-0.41$ & $2.02$ & $+2.43$ \\
+Random search & $0.377$ & $0.558$ & $+0.181$ & $-0.19$ & $1.51$ & $+1.70$ \\
+Rule tweak & $0.481$ & $0.559$ & $+0.078$ & $-0.36$ & $1.52$ & $+1.88$ \\
+\midrule
+\multicolumn{7}{l}{\emph{Fees: 10 bps}} \\
+LLM proposer & $0.350$ & $0.579$ & $+0.228$ & $-0.61$ & $1.86$ & $+2.47$ \\
+Random search & $0.369$ & $0.554$ & $+0.185$ & $-0.31$ & $1.28$ & $+1.59$ \\
+Rule tweak & $0.480$ & $0.555$ & $+0.075$ & $-0.54$ & $1.36$ & $+1.90$ \\
+\midrule
+\multicolumn{7}{l}{\emph{Fees: 20 bps}} \\
+LLM proposer & $0.353$ & $0.572$ & $+0.218$ & $-0.62$ & $1.53$ & $+2.15$ \\
+Random search & $0.348$ & $0.546$ & $+0.198$ & $-0.35$ & $0.90$ & $+1.25$ \\
+Rule tweak & $0.462$ & $0.549$ & $+0.087$ & $-1.00$ & $1.07$ & $+2.07$ \\
+\bottomrule
+\end{tabular}
+\caption{Test scores when each run's winner is picked on validation (our protocol) or on the test window itself. Same runs and strategies; only the selection rule changes. Means over 60 runs per method and fee (12 test periods, 5 seeds).}
+\label{tab:inflation}
+\end{table}
+
+\begin{table}[t]
+\centering
+\small
+\begin{tabular}{r ll}
+\toprule
+Fees (bps) & Picked on validation & Picked on test \\
+\midrule
+0 & $-0.39\ [-0.84, +0.06]$ & $+0.50\ [-0.01, +1.00]$ \\
+5 & $-0.22\ [-0.59, +0.16]$ & $\mathbf{+0.51\ [+0.07, +0.95]}$ \\
+10 & $-0.30\ [-0.73, +0.13]$ & $\mathbf{+0.58\ [+0.14, +1.03]}$ \\
+20 & $-0.27\ [-0.71, +0.18]$ & $\mathbf{+0.62\ [+0.16, +1.09]}$ \\
+\bottomrule
+\end{tabular}
+\caption{LLM minus random search, test Sharpe, under each selection rule. Runs are matched on test period, fee and seed. Brackets are 95\% $t$ intervals over the 12 test-period means (seeds averaged first). Bold: interval excludes zero.}
+\label{tab:inflation-gap}
+\end{table}
