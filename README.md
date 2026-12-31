@@ -20,18 +20,31 @@ uvicorn api.main:app --reload --host 127.0.0.1 --port 8000
 cd frontend && npm install && npm run dev -- --host 127.0.0.1 --port 5173
 ```
 
-Open http://127.0.0.1:5173. There are three modes: **Backtest**, **Live** and
-**Agent**. The window is a 1y / 3y / 5y preset or a custom start/end date;
-for custom dates, warm-up history is loaded before the start date.
+Open http://127.0.0.1:5173. The app opens on the **Trading lab**, which replays the
+saved paper runs and needs no API, price download or OpenAI key:
+- **Live:** five screens for presenting. Arrow keys move between them.
+- **Detailed:** the same contest on one screen, for exploring and questions.
 
-In **Backtest**, *Horizons, exits & strategies* lets you:
-- choose which horizons trade,
-- set take-profit and stop-loss per horizon,
-- pick or blend a strategy for each horizon.
+The **Research desk** tab runs new backtests and needs the API above. Settings are on the
+left and results on the right:
+- **Backtest:** past results against simple strategies, with every trade and signal.
+- **Live book:** what the strategies would hold as of the last close.
+- **Discovery:** the agent tries new strategies and ranks them on validation.
 
-The *Active configuration* box shows exactly what Run will send. Invalid input,
-such as an end date before the start or a horizon missing its exit levels,
-disables Run and explains why.
+*Holding periods* sets which horizons trade, their strategy or blend, and their exits.
+*Full setup* shows exactly what Run will send. Settings that can't work, such as an end
+date before the start, turn off Run and say why. With custom dates, warm-up prices are
+loaded before the start date.
+
+### Refreshing the Trading lab after a rerun
+
+```bash
+python -m examples.make_paper_results --help   # writes runs_summary.csv and runs_iterations.csv
+python -m examples.export_lab_data --analysis <that output folder> --llm-runs reports/paper/llm/final
+```
+
+The export replays every chosen strategy and stops if a result differs from the saved run.
+Headlines in the lab are written from the data, so they update too.
 
 ## Backtest timing, in one paragraph
 

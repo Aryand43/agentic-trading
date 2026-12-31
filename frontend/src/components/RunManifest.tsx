@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { humanize, num, pct } from '../lib/format'
+import { horizonName, humanize, num, pct } from '../lib/format'
 import { GhostButton } from './ui'
 
 const RULE_ORDER = [
@@ -107,11 +107,11 @@ export function RunManifest({
   const paths = Object.entries(artifactPaths).filter(([k]) => k !== 'run_id')
 
   return (
-    <div className="space-y-4">
+    <div className="space-y-7">
       {runId ? (
         <div className="flex flex-wrap items-center gap-2">
-          <span className="text-[11px] font-medium uppercase tracking-wide text-muted">Run ID</span>
-          <code className="rounded bg-mist px-1.5 py-0.5 font-mono text-xs text-ink">{runId}</code>
+          <span className="text-sm font-medium text-muted">Run ID</span>
+          <code className="rounded bg-mist px-1.5 py-0.5 font-mono text-sm text-ink">{runId}</code>
           <GhostButton onClick={() => copy('run', runId)}>
             {copied === 'run' ? 'Copied' : 'Copy'}
           </GhostButton>
@@ -120,12 +120,12 @@ export function RunManifest({
 
       {horizons?.length ? (
         <div className="flex flex-wrap items-center gap-1.5">
-          <span className="text-[11px] font-medium uppercase tracking-wide text-muted">
-            Horizons
+          <span className="text-sm font-medium text-muted">
+            Holding periods
           </span>
           {horizons.map((h) => (
-            <span key={h} className="rounded bg-mist px-1.5 py-0.5 font-mono text-[11px] text-ink">
-              {h}
+            <span key={h} className="rounded bg-mist px-1.5 py-0.5 text-sm text-ink">
+              {horizonName(h)}
             </span>
           ))}
         </div>
@@ -133,23 +133,23 @@ export function RunManifest({
 
       {Object.keys(resolved).length ? (
         <div className="overflow-x-auto" data-testid="resolved-horizons">
-          <table className="w-full min-w-[640px] text-left text-[12px]">
+          <table className="w-full min-w-[640px] text-left text-[15px]">
             <thead>
-              <tr className="border-b border-line text-[10px] uppercase tracking-wide text-muted">
-                <th scope="col" className="pb-1 pr-3 font-medium">Horizon</th>
+              <tr className="border-b border-line text-sm text-muted">
+                <th scope="col" className="pb-1 pr-3 font-medium">Held for</th>
                 <th scope="col" className="pb-1 pr-3 font-medium">Strategy</th>
                 <th scope="col" className="pb-1 pr-3 font-medium">Version</th>
-                <th scope="col" className="pb-1 pr-3 text-right font-medium">Holding</th>
+                <th scope="col" className="pb-1 pr-3 text-right font-medium">Days held</th>
                 <th scope="col" className="pb-1 pr-3 text-right font-medium">Take profit</th>
                 <th scope="col" className="pb-1 pr-3 text-right font-medium">Stop loss</th>
                 <th scope="col" className="pb-1 text-right font-medium">Min history</th>
               </tr>
             </thead>
-            <tbody className="font-mono tabular-nums">
+            <tbody className="tabular-nums">
               {Object.entries(resolved).map(([h, row]) => (
-                <tr key={h} className="border-b border-line/60 last:border-0">
-                  <td className="py-1 pr-3 text-ink">{h}</td>
-                  <td className="py-1 pr-3 font-sans text-ink">{row.strategy_name ?? row.strategy_id ?? '—'}</td>
+                <tr key={h} className="border-b border-line last:border-0">
+                  <td className="py-1 pr-3 text-ink">{horizonName(h)}</td>
+                  <td className="py-1 pr-3 text-ink">{row.strategy_name ?? row.strategy_id ?? '—'}</td>
                   <td className="py-1 pr-3 text-muted">{row.strategy_version ?? '—'}</td>
                   <td className="py-1 pr-3 text-right">{row.holding_bars ?? '—'}</td>
                   <td className="py-1 pr-3 text-right">
@@ -172,10 +172,10 @@ export function RunManifest({
         <dl className="grid grid-cols-2 gap-x-6 gap-y-2 sm:grid-cols-3 lg:grid-cols-4">
           {keys.map((key) => (
             <div key={key} className="min-w-0">
-              <dt className="truncate text-[11px] uppercase tracking-wide text-muted">
+              <dt className="truncate text-sm text-muted">
                 {humanize(key)}
               </dt>
-              <dd className="font-mono text-[13px] tabular-nums text-ink">
+              <dd className="text-sm text-ink">
                 {formatRule(key, tradingRules[key])}
               </dd>
             </div>
@@ -185,14 +185,14 @@ export function RunManifest({
 
       {paths.length ? (
         <div>
-          <p className="mb-1.5 text-[11px] font-medium uppercase tracking-wide text-muted">
-            Artifacts on disk
+          <p className="mb-1.5 text-sm font-medium text-muted">
+            Saved files
           </p>
           <ul className="space-y-1">
             {paths.map(([key, path]) => (
-              <li key={key} className="flex flex-wrap items-center gap-2 text-[12px]">
+              <li key={key} className="flex flex-wrap items-center gap-2 text-sm">
                 <span className="w-24 shrink-0 text-muted">{humanize(key)}</span>
-                <code className="min-w-0 flex-1 truncate font-mono text-[11px] text-ink" title={path}>
+                <code className="min-w-0 flex-1 truncate font-mono text-sm text-ink" title={path}>
                   {path}
                 </code>
                 <GhostButton onClick={() => copy(key, path)}>
@@ -206,10 +206,10 @@ export function RunManifest({
 
       {timing ? (
         <details className="rounded-lg border border-line bg-mist/40 px-3 py-2">
-          <summary className="cursor-pointer text-xs font-medium text-muted hover:text-ink">
-            Execution timing & look-ahead rules
+          <summary className="cursor-pointer text-sm font-medium text-muted hover:text-ink">
+            How trades are timed
           </summary>
-          <p className="mt-2 text-[12px] leading-relaxed text-muted">{timing}</p>
+          <p className="mt-2 text-sm leading-relaxed text-muted">{timing}</p>
         </details>
       ) : null}
     </div>

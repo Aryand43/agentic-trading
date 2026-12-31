@@ -49,29 +49,29 @@ export function ExitBreakdown({
 
       {reasons.length ? (
         <div className="overflow-x-auto">
-          <table className="w-full min-w-[420px] text-left text-[12px]">
-            <caption className="pb-1.5 text-left text-[11px] text-muted">
+          <table className="w-full min-w-[420px] text-left text-sm">
+            <caption className="pb-1.5 text-left text-sm text-muted">
               Exits by half of the tradeable window
               {diagnostics.half_split_date ? ` (split at ${diagnostics.half_split_date})` : ''}.
               Forced exits are time, rebalance and end-of-backtest.
             </caption>
             <thead>
-              <tr className="border-b border-line text-[10px] uppercase tracking-wide text-muted">
+              <tr className="border-b border-line text-sm text-muted">
                 <th scope="col" className="pb-1 pr-3 font-medium">Exit reason</th>
                 <th scope="col" className="pb-1 pr-3 text-right font-medium">First half</th>
                 <th scope="col" className="pb-1 text-right font-medium">Second half</th>
               </tr>
             </thead>
-            <tbody className="font-mono tabular-nums">
+            <tbody className="tabular-nums">
               {reasons.map((r) => (
-                <tr key={r} className="border-b border-line/60">
-                  <td className="py-1 pr-3 font-sans text-ink">{exitReasonInfo(r, meta).label}</td>
+                <tr key={r} className="border-b border-line">
+                  <td className="py-1 pr-3 text-ink">{exitReasonInfo(r, meta).label}</td>
                   <td className="py-1 pr-3 text-right">{first[r] ?? 0}</td>
                   <td className="py-1 text-right">{second[r] ?? 0}</td>
                 </tr>
               ))}
               <tr>
-                <td className="py-1 pr-3 font-sans text-muted">Forced-exit share</td>
+                <td className="py-1 pr-3 text-muted">Forced-exit share</td>
                 <td className="py-1 pr-3 text-right">{pct(forcedShare(first), 0)}</td>
                 <td className="py-1 text-right">{pct(forcedShare(second), 0)}</td>
               </tr>
@@ -81,7 +81,7 @@ export function ExitBreakdown({
       ) : null}
 
       {late.length ? (
-        <p className="text-[12px] leading-relaxed text-muted">
+        <p className="text-sm leading-relaxed text-muted">
           <span className="text-ink">Per-ticker warm-up:</span>{' '}
           {late
             .map((row) => `${row.ticker} first priced ${row.priced}, first tradeable signal ${row.signal}`)

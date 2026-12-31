@@ -1,52 +1,40 @@
+import { CircleHelp } from 'lucide-react'
+import { Tooltip } from 'radix-ui'
 import type { ReactNode } from 'react'
 
-type HintProps = {
-  text: string
-  children: ReactNode
-  className?: string
-  side?: 'top' | 'bottom'
-}
-
-/** Hover popup that explains a feature. Keeps layout intact via group/relative. */
-export function Hint({ text, children, className = '', side = 'top' }: HintProps) {
-  const position =
-    side === 'top'
-      ? 'bottom-[calc(100%+8px)]'
-      : 'top-[calc(100%+8px)]'
-
-  const arrow =
-    side === 'top'
-      ? 'top-full left-1/2 -mt-px -translate-x-1/2 border-4 border-transparent border-t-ink'
-      : 'bottom-full left-1/2 -mb-px -translate-x-1/2 border-4 border-transparent border-b-ink'
-
+/** Explains a control on hover or focus. Drawn above everything, so a scrolling panel never cuts it off. */
+export function Hint({ text, children }: { text: string; children: ReactNode }) {
   return (
-    <span className={`group/hint relative inline-block max-w-full align-baseline ${className}`}>
-      {children}
-      <span
-        role="tooltip"
-        className={`pointer-events-none invisible absolute ${position} left-1/2 z-20 w-56 max-w-[min(14rem,70vw)] -translate-x-1/2 rounded-lg border border-line bg-ink px-3 py-2 text-left text-xs font-normal normal-case tracking-normal text-fog opacity-0 shadow-[0_12px_30px_-12px_rgba(15,28,26,0.55)] transition duration-150 group-hover/hint:visible group-hover/hint:opacity-100`}
-      >
-        {text}
-        <span aria-hidden className={`absolute ${arrow}`} />
-      </span>
-    </span>
+    <Tooltip.Provider delayDuration={250}>
+      <Tooltip.Root>
+        <Tooltip.Trigger asChild>
+          <span className="inline-flex max-w-full">{children}</span>
+        </Tooltip.Trigger>
+        <Tooltip.Portal>
+          <Tooltip.Content
+            sideOffset={6}
+            collisionPadding={12}
+            className="z-60 max-w-72 rounded-lg bg-ink px-3 py-2 text-sm leading-snug text-white shadow-lg"
+          >
+            {text}
+            <Tooltip.Arrow className="fill-ink" />
+          </Tooltip.Content>
+        </Tooltip.Portal>
+      </Tooltip.Root>
+    </Tooltip.Provider>
   )
 }
 
-export function HintLabel({
-  label,
-  text,
-  className = '',
-  side = 'top',
-}: {
-  label: string
-  text: string
-  className?: string
-  side?: 'top' | 'bottom'
-}) {
+export function HelpIcon({ label, text }: { label: string; text: string }) {
   return (
-    <Hint text={text} className={className} side={side}>
-      <span className="cursor-help border-b border-dotted border-muted/50">{label}</span>
+    <Hint text={text}>
+      <button
+        type="button"
+        aria-label={`About ${label.toLowerCase()}`}
+        className="cursor-help rounded-full text-muted outline-none hover:text-ink focus-visible:ring-3 focus-visible:ring-ai/40"
+      >
+        <CircleHelp className="size-4" aria-hidden />
+      </button>
     </Hint>
   )
 }

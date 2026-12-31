@@ -1,4 +1,4 @@
-import { cleanup, render, screen, within } from '@testing-library/react'
+import { cleanup, fireEvent, render, screen, within } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { ControlPanel } from './ControlPanel'
 import { DEFAULT_SETTINGS, type DeskSettings } from '../hooks/useDeskSettings'
@@ -97,11 +97,13 @@ describe('ControlPanel', () => {
     expect(screen.getByTestId('run-blocked').textContent).toContain('End date must be after')
   })
 
-  it('opens the horizon table when a selected horizon is missing exit levels', () => {
+  it('explains a holding period that is missing its exit levels', () => {
     const { run } = renderPanel({
       perHorizonExits: true,
       horizonExits: { '5d': { takeProfitPct: 0.03, stopLossPct: 0.02 } },
     })
+    expect(screen.getByTestId('run-blocked').textContent).toContain('10d: take profit')
+    fireEvent.click(screen.getByRole('button', { name: /Holding periods/ }))
     const table = screen.getByTestId('horizon-table')
     expect(within(table).getByText('10d: take profit and stop loss required.')).toBeTruthy()
     expect(run.disabled).toBe(true)
@@ -121,9 +123,10 @@ describe('ControlPanel', () => {
       warmupBars: 120,
     })
     expect(issues).toEqual([])
+    fireEvent.click(screen.getByRole('button', { name: /Full setup/ }))
     const summary = screen.getByTestId('config-summary')
-    expect(summary.textContent).toContain('2024-01-02 → 2024-12-31')
-    expect(summary.textContent).toContain('120 bars per ticker, loaded before start')
+    expect(summary.textContent).toContain('2024-01-02 to 2024-12-31')
+    expect(summary.textContent).toContain('120 days per stock, loaded before start')
     expect(summary.textContent).toContain('Time-series momentum (vol-scaled)')
     expect(summary.textContent).toContain('3.0%')
     expect(summary.textContent).toContain('off')

@@ -1,30 +1,31 @@
-import { useMemo, useState, type ReactNode } from 'react'
+import { Fragment, useMemo, useState, type ReactNode } from 'react'
 import { fetchBacktestTrades } from '../api/client'
 import {
-  EXIT_CATEGORY_CLASS,
   REJECTION_REASONS,
   exitReasonInfo,
   formatDiagnostics,
   formatParams,
   strategyLabel,
 } from '../lib/audit'
+import { exitName } from '../lib/backtest'
 import {
   downloadCsv,
+  horizonName,
   humanize,
   money,
   num,
   pct,
+  shortDay,
   signedMoney,
   signedNum,
   signedPct,
 } from '../lib/format'
-import type { DeskMeta, SignalEventRow, TradeAuditRow } from '../types/pipeline'
+import type { DeskMeta, TradeAuditRow } from '../types/pipeline'
 import { ComponentsTable, DetailList } from './AuditDetail'
-import { Callout, GhostButton, inputClass } from './ui'
+import { Callout, GhostButton, filterClass } from './ui'
 
 type Props = {
   trades: TradeAuditRow[]
-  signalEvents?: SignalEventRow[]
   truncated?: boolean
   runId?: string | null
   meta?: DeskMeta | null
@@ -69,7 +70,11 @@ function sizingRows(t: TradeAuditRow): [string, ReactNode][] {
   ]
 }
 
-function priceWithSource(price: number | null | undefined, date: string | null | undefined, source?: string | null) {
+function priceWithSource(
+  price: number | null | undefined,
+  date: string | null | undefined,
+  source?: string | null,
+) {
   if (!date) return '—'
   return `${num(price)} · ${date}${source ? ` (${humanize(source).toLowerCase()})` : ''}`
 }
@@ -80,7 +85,7 @@ function levelText(pctValue: number | null | undefined, threshold: number | null
   return `${pct(pctValue, 1)} → ${num(threshold)}`
 }
 
-export function TradeAuditTable({ trades, signalEvents = [], truncated, runId, meta }: Props) {
+export function TradeAuditTable({ trades, truncated, runId, meta }: Props) {
   const [ticker, setTicker] = useState('')
   const [horizon, setHorizon] = useState('')
   const [reason, setReason] = useState('')
@@ -100,15 +105,11 @@ export function TradeAuditTable({ trades, signalEvents = [], truncated, runId, m
     () => ({
       tickers: Array.from(new Set(source.map((t) => t.ticker))).sort(),
       horizons: Array.from(new Set(source.map((t) => t.signal_horizon))).sort(),
-      reasons: Array.from(
-        new Set(source.map((t) => t.exit_reason).filter(Boolean) as string[]),
-      ).sort(),
+      reasons: Array.from(new Set(source.map((t) => t.exit_reason).filter(Boolean) as string[])).sort(),
       sides: Array.from(new Set(source.map((t) => t.signal_side))).sort(),
       strategies: Array.from(
         new Map(
-          source
-            .filter((t) => t.strategy_id)
-            .map((t) => [t.strategy_id as string, strategyLabel(t)]),
+          source.filter((t) => t.strategy_id).map((t) => [t.strategy_id as string, strategyLabel(t)]),
         ).entries(),
       ).sort((a, b) => a[1].localeCompare(b[1])),
     }),
@@ -178,14 +179,6 @@ export function TradeAuditTable({ trades, signalEvents = [], truncated, runId, m
   const visible = filtered.slice(safePage * PAGE_SIZE, safePage * PAGE_SIZE + PAGE_SIZE)
 
   const selected = filtered.find((t) => t.trade_id === selectedId) ?? null
-  const linked = selected
-    ? signalEvents.find(
-        (e) =>
-          e.ticker === selected.ticker &&
-          e.horizon === selected.signal_horizon &&
-          e.date === selected.signal_date,
-      )
-    : null
 
   const resetFilters = () => {
     setTicker('')
@@ -263,7 +256,10 @@ export function TradeAuditTable({ trades, signalEvents = [], truncated, runId, m
   const filtersActive = Boolean(ticker || horizon || reason || side || strategy)
 
   const sortButton = (key: SortKey, label: string, align = 'left') => (
-    <th scope="col" className={`pb-2 pr-3 font-medium ${align === 'right' ? 'text-right' : ''}`}>
+    <th
+      scope="col"
+      className={`pb-2 pr-3 font-medium whitespace-nowrap ${align === 'right' ? 'text-right' : ''}`}
+    >
       <button
         type="button"
         onClick={() => {
@@ -280,8 +276,8 @@ export function TradeAuditTable({ trades, signalEvents = [], truncated, runId, m
         aria-sort={sort === key ? (descending ? 'descending' : 'ascending') : 'none'}
       >
         {label}
-        <span aria-hidden className="font-mono text-[9px]">
-          {sort === key ? (descending ? '▼' : '▲') : '·'}
+        <span aria-hidden className="text-sm">
+          {sort === key ? (descending ? '↓' : '↑') : ''}
         </span>
       </button>
     </th>
@@ -289,41 +285,129 @@ export function TradeAuditTable({ trades, signalEvents = [], truncated, runId, m
 
   const selectedInfo = selected?.exit_reason ? exitReasonInfo(selected.exit_reason, meta) : null
 
+  const detail = selected ? (
+    <div className="space-y-6 px-5 py-5 text-[15px]" data-testid="trade-detail">
+      <div className="flex items-baseline justify-between gap-3">
+        <p className="text-sm font-medium text-muted">Why this trade happened</p>
+        <button
+          type="button"
+          onClick={() => setSelectedId(null)}
+          className="text-sm text-muted transition hover:text-ink"
+        >
+          Close
+        </button>
+      </div>
+      <p className="max-w-3xl text-base leading-relaxed">
+        {shortDay(selected.signal_date)}: {strategyLabel(selected)} gave {selected.ticker} a{' '}
+        {selected.signal_side} signal of {num(selected.signal_value, 3)}.{' '}
+        {selected.entry_date
+          ? `It ${selected.position_direction === 'short' ? 'sold short' : 'bought'} at $${num(selected.entry_price)} on ${shortDay(selected.entry_date)}`
+          : 'The order was never filled'}
+        {selected.exit_date
+          ? ` and closed at $${num(selected.exit_price)} on ${shortDay(selected.exit_date)}, for ${signedMoney(selected.net_pnl)} after fees.`
+          : '.'}
+      </p>
+
+      <DetailList
+        title="Strategy & signal"
+        rows={[
+          ['Strategy', strategyLabel(selected)],
+          ['Strategy ID', selected.strategy_id ?? '—'],
+          ['Version', selected.strategy_version ?? '—'],
+          ['Parameters', formatParams(selected.strategy_params)],
+          [
+            'Aggregation',
+            selected.aggregation_rule ? humanize(selected.aggregation_rule) : 'single strategy',
+          ],
+          ['Signal', `${selected.signal_side} ${num(selected.signal_value, 3)}`],
+          ['Diagnostics', formatDiagnostics(selected.signal_diagnostics)],
+          ['Config', selected.config_version ?? '—'],
+        ]}
+      />
+
+      {selected.components?.length ? (
+        <ComponentsTable components={selected.components} rule={selected.aggregation_rule} />
+      ) : null}
+
+      <DetailList title="Risk adjustment & sizing" rows={sizingRows(selected)} />
+
+      <DetailList
+        title="Execution & exit"
+        rows={[
+          ['Entry', priceWithSource(selected.entry_price, selected.entry_date, selected.entry_price_source)],
+          [
+            'Holding · lag',
+            selected.holding_bars != null
+              ? `${selected.holding_bars} bars · fill T+${selected.signal_lag_bars ?? 1}`
+              : '—',
+          ],
+          ['Planned exit', selected.planned_exit_date ?? '—'],
+          ['Exit', priceWithSource(selected.exit_price, selected.exit_date, selected.exit_price_source)],
+          ['Bars held', selected.bars_held ?? '—'],
+          ['Exit reason', selectedInfo?.label ?? '—'],
+          ['Exit decided on', selected.exit_decision_date ?? '—'],
+          ['Take profit', levelText(selected.take_profit_pct, selected.take_profit_threshold)],
+          ['Stop loss', levelText(selected.stop_loss_pct, selected.stop_loss_threshold)],
+          ['Gross PnL', signedMoney(selected.gross_pnl)],
+          ['Costs', money(selected.transaction_cost, 2)],
+          ['Net return', signedPct(selected.net_return, 2)],
+          ['Quantity', num(selected.quantity, 4)],
+          ['Price source', selected.price_source ?? '—'],
+          ['Cap binding', yesNo(selected.sizing?.position_cap_binding)],
+        ]}
+      />
+
+      {selectedInfo?.description ? (
+        <p className="text-sm leading-relaxed text-muted">
+          <span className="text-ink">{selectedInfo.label}:</span> {selectedInfo.description}
+          {selected.rejection_reason
+            ? ` ${REJECTION_REASONS[selected.rejection_reason] ?? humanize(selected.rejection_reason)}`
+            : ''}
+          {selected.exit_note ? ` Note: ${selected.exit_note}.` : ''}
+        </p>
+      ) : null}
+    </div>
+  ) : null
+
   return (
-    <div className="space-y-3">
+    <div className="space-y-4">
       <div className="flex flex-wrap items-center gap-2">
         <select
           aria-label="Filter ticker"
-          className={`${inputClass} h-8 w-auto`}
+          className={filterClass}
           value={ticker}
           onChange={(e) => {
             setTicker(e.target.value)
             setPage(0)
           }}
         >
-          <option value="">All tickers</option>
+          <option value="">All stocks</option>
           {options.tickers.map((t) => (
-            <option key={t} value={t}>{t}</option>
+            <option key={t} value={t}>
+              {t}
+            </option>
           ))}
         </select>
         <select
           aria-label="Filter horizon"
-          className={`${inputClass} h-8 w-auto`}
+          className={filterClass}
           value={horizon}
           onChange={(e) => {
             setHorizon(e.target.value)
             setPage(0)
           }}
         >
-          <option value="">All horizons</option>
+          <option value="">All holding periods</option>
           {options.horizons.map((h) => (
-            <option key={h} value={h}>{h}</option>
+            <option key={h} value={h}>
+              {horizonName(h)}
+            </option>
           ))}
         </select>
         {options.strategies.length ? (
           <select
             aria-label="Filter strategy"
-            className={`${inputClass} h-8 w-auto max-w-[16rem]`}
+            className={`${filterClass} max-w-52!`}
             value={strategy}
             onChange={(e) => {
               setStrategy(e.target.value)
@@ -332,13 +416,15 @@ export function TradeAuditTable({ trades, signalEvents = [], truncated, runId, m
           >
             <option value="">All strategies</option>
             {options.strategies.map(([id, label]) => (
-              <option key={id} value={id}>{label}</option>
+              <option key={id} value={id}>
+                {label}
+              </option>
             ))}
           </select>
         ) : null}
         <select
           aria-label="Filter side"
-          className={`${inputClass} h-8 w-auto`}
+          className={filterClass}
           value={side}
           onChange={(e) => {
             setSide(e.target.value)
@@ -347,12 +433,14 @@ export function TradeAuditTable({ trades, signalEvents = [], truncated, runId, m
         >
           <option value="">Both sides</option>
           {options.sides.map((s) => (
-            <option key={s} value={s}>{humanize(s)}</option>
+            <option key={s} value={s}>
+              {humanize(s)}
+            </option>
           ))}
         </select>
         <select
           aria-label="Filter exit reason"
-          className={`${inputClass} h-8 w-auto`}
+          className={filterClass}
           value={reason}
           onChange={(e) => {
             setReason(e.target.value)
@@ -361,7 +449,9 @@ export function TradeAuditTable({ trades, signalEvents = [], truncated, runId, m
         >
           <option value="">All exits</option>
           {options.reasons.map((r) => (
-            <option key={r} value={r}>{exitReasonInfo(r, meta).label}</option>
+            <option key={r} value={r}>
+              {exitName(r)}
+            </option>
           ))}
         </select>
         {filtersActive ? <GhostButton onClick={resetFilters}>Clear filters</GhostButton> : null}
@@ -387,12 +477,12 @@ export function TradeAuditTable({ trades, signalEvents = [], truncated, runId, m
                   setReason(on ? '' : r)
                   setPage(0)
                 }}
-                className={`inline-flex items-center gap-1.5 rounded-full border px-2 py-0.5 text-[11px] transition ${
-                  on ? 'border-teal/40 bg-teal-soft/50' : 'border-line bg-white hover:border-muted/40'
+                className={`inline-flex items-center gap-1.5 rounded-full border px-2 py-0.5 text-sm transition ${
+                  on ? 'border-ai bg-soft' : 'border-line bg-white hover:border-muted/40'
                 }`}
               >
-                <span className={EXIT_CATEGORY_CLASS[info.category ?? ''] ?? 'text-ink'}>{info.label}</span>
-                <span className="font-mono text-muted">{count}</span>
+                {exitName(r)}
+                <span className="text-muted">{count}</span>
               </button>
             )
           })}
@@ -408,20 +498,18 @@ export function TradeAuditTable({ trades, signalEvents = [], truncated, runId, m
             tone: (summary.winRate ?? 0) >= 0.5 ? 'up' : 'down',
           },
           {
-            label: 'Net PnL',
+            label: 'Net profit',
             value: signedMoney(summary.net),
             tone: summary.net >= 0 ? 'up' : 'down',
           },
-          { label: 'Avg return', value: signedPct(summary.avgReturn, 2) },
-          { label: 'Costs paid', value: money(summary.costs, 2) },
+          { label: 'Average return', value: signedPct(summary.avgReturn, 2) },
+          { label: 'Fees paid', value: money(summary.costs, 2) },
         ].map((cell) => (
           <div key={cell.label} className="bg-white px-3 py-2">
-            <dt className="text-[10px] font-medium uppercase tracking-wide text-muted">
-              {cell.label}
-            </dt>
+            <dt className="text-sm font-medium text-muted">{cell.label}</dt>
             <dd
-              className={`font-mono text-sm font-semibold tabular-nums ${
-                cell.tone === 'up' ? 'text-teal' : cell.tone === 'down' ? 'text-rose' : 'text-ink'
+              className={`text-sm font-semibold ${
+                cell.tone === 'up' ? 'text-up' : cell.tone === 'down' ? 'text-down' : 'text-ink'
               }`}
             >
               {cell.value}
@@ -447,9 +535,7 @@ export function TradeAuditTable({ trades, signalEvents = [], truncated, runId, m
       ) : null}
 
       {allTrades ? (
-        <p className="font-mono text-[11px] text-muted">
-          Loaded all {allTrades.length} trades from the run artifacts.
-        </p>
+        <p className="text-sm text-muted">Loaded all {allTrades.length} trades from the run artifacts.</p>
       ) : null}
 
       {loadError ? (
@@ -459,90 +545,100 @@ export function TradeAuditTable({ trades, signalEvents = [], truncated, runId, m
       ) : null}
 
       <div className="overflow-x-auto">
-        <table className="w-full min-w-[980px] text-left text-sm" data-testid="trade-audit-table">
+        <table className="w-full min-w-[980px] text-left text-[15px]" data-testid="trade-audit-table">
           <thead>
-            <tr className="border-b border-line text-[11px] uppercase tracking-wide text-muted">
-              {sortButton('date', 'Signal')}
-              {sortButton('ticker', 'Ticker')}
-              <th scope="col" className="pb-2 pr-3 font-medium">Horizon</th>
-              <th scope="col" className="pb-2 pr-3 font-medium">Strategy</th>
-              <th scope="col" className="pb-2 pr-3 font-medium">Score</th>
-              <th scope="col" className="pb-2 pr-3 text-right font-medium">Entry</th>
-              <th scope="col" className="pb-2 pr-3 text-right font-medium">Exit</th>
-              <th scope="col" className="pb-2 pr-3 font-medium">Exit reason</th>
-              {sortButton('pnl', 'PnL', 'right')}
+            <tr className="border-b border-line text-sm text-muted">
+              {sortButton('date', 'Signal day')}
+              {sortButton('ticker', 'Stock')}
+              <th scope="col" className="pb-2 pr-3 font-medium">
+                Held for
+              </th>
+              <th scope="col" className="pb-2 pr-3 font-medium">
+                Strategy
+              </th>
+              <th scope="col" className="pb-2 pr-3 text-right font-medium">
+                Entry
+              </th>
+              <th scope="col" className="pb-2 pr-3 text-right font-medium">
+                Exit
+              </th>
+              <th scope="col" className="pb-2 pr-3 font-medium">
+                Closed by
+              </th>
+              {sortButton('pnl', 'Profit', 'right')}
               {sortButton('return', 'Return', 'right')}
-              <th scope="col" className="pb-2 font-medium">Dir</th>
+              <th scope="col" className="pb-2 font-medium">
+                Side
+              </th>
             </tr>
           </thead>
-          <tbody className="font-mono text-[12px] tabular-nums">
+          <tbody className="text-sm">
             {visible.map((t) => {
               const win = (t.net_pnl ?? 0) > 0
               const info = t.exit_reason ? exitReasonInfo(t.exit_reason, meta) : null
               return (
-                <tr
-                  key={t.trade_id}
-                  tabIndex={0}
-                  aria-selected={selectedId === t.trade_id}
-                  className={`cursor-pointer border-b border-line/70 align-top transition last:border-0 hover:bg-mist/50 focus:bg-mist/50 focus:outline-none ${
-                    selectedId === t.trade_id ? 'bg-teal-soft/40' : ''
-                  }`}
-                  onClick={() => setSelectedId(t.trade_id)}
-                  onKeyDown={(e) => {
-                    if (e.key === 'Enter' || e.key === ' ') {
-                      e.preventDefault()
-                      setSelectedId(t.trade_id)
-                    }
-                  }}
-                >
-                  <td className="py-2 pr-3">{t.signal_date}</td>
-                  <td className="py-2 pr-3 font-medium text-ink">{t.ticker}</td>
-                  <td className="py-2 pr-3">{t.signal_horizon}</td>
-                  <td
-                    className="max-w-[13rem] truncate py-2 pr-3 font-sans text-[12px] text-ink"
-                    title={`${strategyLabel(t)}${t.strategy_version ? ` · v${t.strategy_version}` : ''}`}
-                  >
-                    {strategyLabel(t)}
-                    {t.components?.length ? (
-                      <span className="ml-1 font-mono text-[10px] text-muted">×{t.components.length}</span>
-                    ) : null}
-                  </td>
-                  <td className="py-2 pr-3">
-                    {t.signal_side} {signedNum(t.signal_value)}
-                  </td>
-                  <td className="py-2 pr-3 text-right">
-                    {num(t.entry_price)}
-                    <div className="text-[10px] text-muted">{t.entry_date ?? '—'}</div>
-                  </td>
-                  <td className="py-2 pr-3 text-right">
-                    {num(t.exit_price)}
-                    <div className="text-[10px] text-muted">{t.exit_date ?? '—'}</div>
-                  </td>
-                  <td className="py-2 pr-3 font-sans" title={info?.description}>
-                    {info ? (
-                      <span className={EXIT_CATEGORY_CLASS[info.category ?? ''] ?? 'text-ink'}>
-                        {info.label}
-                      </span>
-                    ) : (
-                      '—'
-                    )}
-                  </td>
-                  <td
-                    className={`py-2 pr-3 text-right ${
-                      t.net_pnl == null ? '' : win ? 'text-teal' : 'text-rose'
+                <Fragment key={t.trade_id}>
+                  <tr
+                    tabIndex={0}
+                    aria-expanded={selectedId === t.trade_id}
+                    className={`cursor-pointer border-b border-line align-top transition last:border-0 hover:bg-side focus:bg-side focus:outline-none ${
+                      selectedId === t.trade_id ? 'bg-soft' : ''
                     }`}
+                    onClick={() => setSelectedId(selectedId === t.trade_id ? null : t.trade_id)}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter' || e.key === ' ') {
+                        e.preventDefault()
+                        setSelectedId(selectedId === t.trade_id ? null : t.trade_id)
+                      }
+                    }}
                   >
-                    {signedMoney(t.net_pnl)}
-                  </td>
-                  <td
-                    className={`py-2 pr-3 text-right ${
-                      t.return == null ? '' : (t.return ?? 0) >= 0 ? 'text-teal' : 'text-rose'
-                    }`}
-                  >
-                    {signedPct(t.return, 2)}
-                  </td>
-                  <td className="py-2">{t.position_direction}</td>
-                </tr>
+                    <td className="py-2 pr-3 whitespace-nowrap">{shortDay(t.signal_date)}</td>
+                    <td className="py-2 pr-3 font-medium text-ink">{t.ticker}</td>
+                    <td className="py-2 pr-3 whitespace-nowrap">{horizonName(t.signal_horizon)}</td>
+                    <td
+                      className="max-w-[13rem] truncate py-2 pr-3 text-sm text-ink"
+                      title={`${strategyLabel(t)}${t.strategy_version ? ` · v${t.strategy_version}` : ''}`}
+                    >
+                      {strategyLabel(t)}
+                      {t.components?.length ? (
+                        <span className="ml-1 text-sm text-muted">×{t.components.length}</span>
+                      ) : null}
+                    </td>
+                    <td className="py-2 pr-3 text-right">
+                      {num(t.entry_price)}
+                      <div className="text-sm whitespace-nowrap text-muted">{shortDay(t.entry_date)}</div>
+                    </td>
+                    <td className="py-2 pr-3 text-right">
+                      {num(t.exit_price)}
+                      <div className="text-sm whitespace-nowrap text-muted">{shortDay(t.exit_date)}</div>
+                    </td>
+                    <td className="py-2 pr-3" title={info?.description}>
+                      {t.exit_reason ? exitName(t.exit_reason) : '—'}
+                    </td>
+                    <td
+                      className={`py-2 pr-3 text-right ${
+                        t.net_pnl == null ? '' : win ? 'text-up' : 'text-down'
+                      }`}
+                    >
+                      {signedMoney(t.net_pnl)}
+                    </td>
+                    <td
+                      className={`py-2 pr-3 text-right ${
+                        t.return == null ? '' : (t.return ?? 0) >= 0 ? 'text-up' : 'text-down'
+                      }`}
+                    >
+                      {signedPct(t.return, 2)}
+                    </td>
+                    <td className="py-2 capitalize">{t.position_direction}</td>
+                  </tr>
+                  {selectedId === t.trade_id ? (
+                    <tr className="border-b border-line bg-side">
+                      <td colSpan={10} className="p-0">
+                        {detail}
+                      </td>
+                    </tr>
+                  ) : null}
+                </Fragment>
               )
             })}
           </tbody>
@@ -550,8 +646,8 @@ export function TradeAuditTable({ trades, signalEvents = [], truncated, runId, m
       </div>
 
       {pageCount > 1 ? (
-        <div className="flex items-center justify-between gap-3 text-xs text-muted">
-          <span className="font-mono">
+        <div className="flex items-center justify-between gap-3 text-sm text-muted">
+          <span>
             {safePage * PAGE_SIZE + 1}–{Math.min(filtered.length, (safePage + 1) * PAGE_SIZE)} of{' '}
             {filtered.length}
           </span>
@@ -559,7 +655,7 @@ export function TradeAuditTable({ trades, signalEvents = [], truncated, runId, m
             <GhostButton onClick={() => setPage((p) => Math.max(0, p - 1))} disabled={safePage === 0}>
               Previous
             </GhostButton>
-            <span className="font-mono">
+            <span>
               {safePage + 1}/{pageCount}
             </span>
             <GhostButton
@@ -571,96 +667,6 @@ export function TradeAuditTable({ trades, signalEvents = [], truncated, runId, m
           </div>
         </div>
       ) : null}
-
-      {selected ? (
-        <div
-          className="space-y-4 rounded-lg border border-line bg-white px-4 py-3 text-sm"
-          data-testid="trade-detail"
-        >
-          <div className="flex items-baseline justify-between gap-3">
-            <p className="text-[11px] font-medium uppercase tracking-wide text-muted">
-              Why this trade happened
-            </p>
-            <button
-              type="button"
-              onClick={() => setSelectedId(null)}
-              className="text-xs text-muted transition hover:text-ink"
-            >
-              Close
-            </button>
-          </div>
-          <p className="font-mono text-[12px] leading-relaxed text-ink">
-            {selected.signal_date} close: {strategyLabel(selected)} scored {selected.ticker}{' '}
-            {selected.signal_horizon} {selected.signal_side} {num(selected.signal_value, 3)}
-            {` → sleeve weight ${pct(selected.sizing?.sleeve_weight ?? linked?.weight ?? selected.portfolio_weight, 2)}`}
-            {` → entry ${num(selected.entry_price)} (${selected.entry_date ?? 'not filled'})`}
-            {` → exit ${num(selected.exit_price)} (${selected.exit_date ?? '—'}, ${
-              selectedInfo ? selectedInfo.label.toLowerCase() : '—'
-            })`}
-            {` → net ${signedMoney(selected.net_pnl)}`}
-          </p>
-
-          <DetailList
-            title="Strategy & signal"
-            rows={[
-              ['Strategy', strategyLabel(selected)],
-              ['Strategy ID', selected.strategy_id ?? '—'],
-              ['Version', selected.strategy_version ?? '—'],
-              ['Parameters', formatParams(selected.strategy_params)],
-              ['Aggregation', selected.aggregation_rule ? humanize(selected.aggregation_rule) : 'single strategy'],
-              ['Signal', `${selected.signal_side} ${num(selected.signal_value, 3)}`],
-              ['Diagnostics', formatDiagnostics(selected.signal_diagnostics)],
-              ['Config', selected.config_version ?? '—'],
-            ]}
-          />
-
-          {selected.components?.length ? (
-            <ComponentsTable components={selected.components} rule={selected.aggregation_rule} />
-          ) : null}
-
-          <DetailList title="Risk adjustment & sizing" rows={sizingRows(selected)} />
-
-          <DetailList
-            title="Execution & exit"
-            rows={[
-              ['Entry', priceWithSource(selected.entry_price, selected.entry_date, selected.entry_price_source)],
-              [
-                'Holding · lag',
-                selected.holding_bars != null
-                  ? `${selected.holding_bars} bars · fill T+${selected.signal_lag_bars ?? 1}`
-                  : '—',
-              ],
-              ['Planned exit', selected.planned_exit_date ?? '—'],
-              ['Exit', priceWithSource(selected.exit_price, selected.exit_date, selected.exit_price_source)],
-              ['Bars held', selected.bars_held ?? '—'],
-              ['Exit reason', selectedInfo?.label ?? '—'],
-              ['Exit decided on', selected.exit_decision_date ?? '—'],
-              ['Take profit', levelText(selected.take_profit_pct, selected.take_profit_threshold)],
-              ['Stop loss', levelText(selected.stop_loss_pct, selected.stop_loss_threshold)],
-              ['Gross PnL', signedMoney(selected.gross_pnl)],
-              ['Costs', money(selected.transaction_cost, 2)],
-              ['Net return', signedPct(selected.net_return, 2)],
-              ['Quantity', num(selected.quantity, 4)],
-              ['Price source', selected.price_source ?? '—'],
-              ['Cap binding', yesNo(selected.sizing?.position_cap_binding)],
-            ]}
-          />
-
-          {selectedInfo?.description ? (
-            <p className="text-[12px] leading-relaxed text-muted">
-              <span className="text-ink">{selectedInfo.label}:</span> {selectedInfo.description}
-              {selected.rejection_reason
-                ? ` ${REJECTION_REASONS[selected.rejection_reason] ?? humanize(selected.rejection_reason)}`
-                : ''}
-              {selected.exit_note ? ` Note: ${selected.exit_note}.` : ''}
-            </p>
-          ) : null}
-        </div>
-      ) : (
-        <p className="text-xs text-muted">
-          Select a row to see the strategy, sizing decision and exit behind it.
-        </p>
-      )}
     </div>
   )
 }

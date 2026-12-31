@@ -1,87 +1,84 @@
-import type { MetricsBlock } from '../types/pipeline'
+import clsx from 'clsx'
+import { humanize, num, pct, signedPct } from '../lib/format'
+import type { BacktestResult, MetricsBlock } from '../types/pipeline'
+import { gain, rowClass, tableClass, tdClass, thClass } from './ui'
 
-function fmtPct(x: number | undefined): string {
-  if (x == null || Number.isNaN(x)) return '—'
-  return `${(x * 100).toFixed(1)}%`
-}
+const GROUPS = [
+  {
+    key: 'regime',
+    title: 'Market direction',
+    order: ['bull', 'bear'],
+    names: { bull: 'Rising market', bear: 'Falling market' },
+  },
+  {
+    key: 'volatility',
+    title: 'Market calm',
+    order: ['low', 'mid', 'high'],
+    names: { low: 'Calm', mid: 'Normal', high: 'Jumpy' },
+  },
+  { key: 'industry', title: 'Industry', order: [], names: {} },
+] as const
 
-function fmtSharpe(x: number | undefined): string {
-  if (x == null || Number.isNaN(x)) return '—'
-  return x.toFixed(2)
-}
+const isMetrics = (v: unknown): v is MetricsBlock => typeof v === 'object' && v !== null && 'sharpe' in v
 
-function isMetrics(v: unknown): v is MetricsBlock {
-  return Boolean(v) && typeof v === 'object' && 'sharpe' in (v as object)
-}
+/** The run split by market conditions. Each row is computed on those days alone. */
+export function SegmentReport({ segments }: { segments: BacktestResult['segments'] }) {
+  const groups = GROUPS.map((g) => {
+    const block = (segments[g.key] ?? {}) as Record<string, unknown>
+    const names = g.names as Record<string, string>
+    const keys = [
+      ...g.order,
+      ...Object.keys(block).filter((k) => !(g.order as readonly string[]).includes(k)),
+    ]
+    return {
+      title: g.title,
+      rows: keys.flatMap((k) => {
+        const m = block[k]
+        return isMetrics(m) && k !== 'Unknown' && k !== 'unknown'
+          ? [{ name: names[k] ?? humanize(k), m }]
+          : []
+      }),
+    }
+  }).filter((g) => g.rows.length)
 
-type Props = {
-  segments: {
-    regime?: Record<string, unknown>
-    volatility?: Record<string, unknown>
-    industry?: Record<string, unknown>
-  }
-}
-
-function pickRows(
-  block: Record<string, unknown> | undefined,
-  preferred: string[],
-): { name: string; m: MetricsBlock }[] {
-  if (!block) return []
-  const keys = preferred.filter((k) => isMetrics(block[k]))
-  const rest = Object.keys(block).filter(
-    (k) => !k.startsWith('_') && isMetrics(block[k]) && !keys.includes(k),
-  )
-  return [...keys, ...rest].map((name) => ({ name, m: block[name] as MetricsBlock }))
-}
-
-function SegmentBlock({
-  title,
-  rows,
-}: {
-  title: string
-  rows: { name: string; m: MetricsBlock }[]
-}) {
-  if (!rows.length) return null
-  return (
-    <div>
-      <h3 className="mb-2 text-[11px] font-medium uppercase tracking-wide text-muted">{title}</h3>
-      <ul className="space-y-0 divide-y divide-line/70 border-t border-line">
-        {rows.map(({ name, m }) => (
-          <li key={name} className="flex items-baseline justify-between gap-3 py-2 text-sm">
-            <span className="font-medium capitalize text-ink">
-              {name}
-              {m.low_sample || (m.n_days != null && m.n_days < 120) ? (
-                <span className="ml-2 font-mono text-[10px] uppercase text-rose">low sample</span>
-              ) : null}
-            </span>
-            <span className="font-mono text-[12px] tabular-nums text-muted">
-              S {fmtSharpe(m.sharpe)}
-              <span className="mx-1.5 text-line">·</span>
-              {fmtPct(m.total_return)}
-              <span className="mx-1.5 text-line">·</span>
-              hit {fmtPct(m.hit_rate)}
-            </span>
-          </li>
-        ))}
-      </ul>
-    </div>
-  )
-}
-
-export function SegmentReport({ segments }: Props) {
-  const regime = pickRows(segments.regime, ['bull', 'bear'])
-  const vol = pickRows(segments.volatility, ['low', 'mid', 'high'])
-  const industry = pickRows(segments.industry, []).filter((r) => r.name !== '_ticker_sector_map')
-
-  if (!regime.length && !vol.length && !industry.length) {
-    return <p className="text-sm text-muted">No segment data for this run.</p>
-  }
+  if (!groups.length) return <p className="text-[15px] text-muted">This run has no split.</p>
 
   return (
-    <div className="grid gap-8 sm:grid-cols-2 lg:grid-cols-3">
-      <SegmentBlock title="Regime" rows={regime} />
-      <SegmentBlock title="Volatility" rows={vol} />
-      <SegmentBlock title="Industry" rows={industry} />
+    <div className="space-y-8">
+      {groups.map((g) => (
+        <table key={g.title} className={clsx(tableClass, 'max-w-3xl')}>
+          <thead>
+            <tr className={rowClass}>
+              <th scope="col" className="pb-2 text-base font-bold">
+                {g.title}
+              </th>
+              {['Days', 'Return', 'Sharpe', 'Hit rate'].map((h) => (
+                <th key={h} scope="col" className={clsx(thClass, 'w-28 pr-0! text-right')}>
+                  {h}
+                </th>
+              ))}
+            </tr>
+          </thead>
+          <tbody>
+            {g.rows.map(({ name, m }) => (
+              <tr key={name} className={rowClass}>
+                <th scope="row" className={clsx(tdClass, 'font-normal')}>
+                  {name}
+                  {m.low_sample || m.n_days < 120 ? (
+                    <span className="ml-2 text-sm text-muted">Barely traded</span>
+                  ) : null}
+                </th>
+                <td className="text-right">{Math.round(m.n_days)}</td>
+                <td className={clsx('text-right font-semibold', gain(m.total_return))}>
+                  {signedPct(m.total_return)}
+                </td>
+                <td className="text-right">{num(m.sharpe)}</td>
+                <td className="text-right">{pct(m.hit_rate)}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      ))}
     </div>
   )
 }

@@ -1,6 +1,7 @@
+import clsx from 'clsx'
+import { X } from 'lucide-react'
 import { useState, type KeyboardEvent } from 'react'
 import { normalizeTicker } from '../lib/tickers'
-import { inputClass } from './ui'
 
 type Props = {
   id: string
@@ -67,61 +68,63 @@ export function TickerInput({ id, tickers, onChange, universe = [], presets = []
     }
   }
 
-  const suggestions = universe.filter((t) => !tickers.includes(t)).slice(0, 8)
   const atCapacity = tickers.length >= max
 
   return (
     <div className="space-y-2">
-      <div className="flex flex-wrap items-center gap-1.5 rounded-md border border-line bg-white px-2 py-1.5 transition focus-within:border-teal focus-within:ring-2 focus-within:ring-teal/25">
+      <div className="flex flex-wrap items-center gap-1.5 rounded-lg border border-line bg-white p-1.5 transition focus-within:border-ai focus-within:ring-3 focus-within:ring-ai/25">
         {tickers.map((ticker) => {
           const valid = isNormalized(ticker)
           return (
             <span
               key={ticker}
-              title={valid ? undefined : 'Not a valid symbol — remove it'}
-              className={`inline-flex items-center gap-1 rounded px-1.5 py-0.5 font-mono text-xs font-medium ${
-                valid ? 'bg-mist text-ink' : 'bg-rose-soft/60 text-rose ring-1 ring-rose/40'
-              }`}
+              title={valid ? undefined : 'Not a valid symbol, so remove it'}
+              className={clsx(
+                'inline-flex h-7 items-center gap-1 rounded-md pr-1 pl-2 text-[15px] font-semibold',
+                valid ? 'bg-mist text-ink' : 'bg-rose-soft text-down ring-1 ring-down/40',
+              )}
             >
               {ticker}
               <button
                 type="button"
                 onClick={() => remove(ticker)}
                 aria-label={`Remove ${ticker}`}
-                className="text-muted transition hover:text-rose"
+                className="cursor-pointer rounded text-muted outline-none hover:text-down focus-visible:ring-2 focus-visible:ring-ai/50"
               >
-                ×
+                <X className="size-3.5" aria-hidden />
               </button>
             </span>
           )
         })}
         <input
           id={id}
+          list={`${id}-list`}
           value={draft}
           disabled={atCapacity}
           onChange={(e) => setDraft(e.target.value)}
           onKeyDown={onKeyDown}
           onBlur={() => draft.trim() && add(draft)}
-          placeholder={
-            atCapacity ? `Max ${max} tickers` : tickers.length ? 'Add…' : 'AAPL, MSFT, STFS'
-          }
-          className={`${inputClass} h-7 flex-1 basis-24 border-0 px-1 focus:ring-0`}
+          placeholder={atCapacity ? `Up to ${max}` : tickers.length ? 'Add a stock' : 'AAPL, MSFT, NVDA'}
+          className="h-7 min-w-0 flex-1 basis-24 bg-transparent px-1.5 text-[15px] outline-none placeholder:text-muted"
         />
+        <datalist id={`${id}-list`}>
+          {universe.filter((t) => !tickers.includes(t)).map((t) => <option key={t} value={t} />)}
+        </datalist>
       </div>
 
       {rejected.length ? (
-        <p role="alert" className="text-[11px] leading-snug text-rose">
-          Not added — {rejected.map((r) => `${r.raw}: ${r.error}`).join('; ')}
+        <p role="alert" className="text-sm leading-snug text-down">
+          Not added. {rejected.map((r) => `${r.raw}: ${r.error}`).join('; ')}
         </p>
       ) : null}
 
-      <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px]">
+      <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-sm">
         {presets.map((preset) => (
           <button
             key={preset.label}
             type="button"
             onClick={() => onChange(preset.tickers.slice(0, max))}
-            className="font-medium text-teal hover:underline"
+            className="cursor-pointer rounded font-semibold text-ai outline-none hover:underline focus-visible:ring-2 focus-visible:ring-ai/50"
           >
             {preset.label}
           </button>
@@ -130,32 +133,14 @@ export function TickerInput({ id, tickers, onChange, universe = [], presets = []
           <button
             type="button"
             onClick={() => onChange([])}
-            className="font-medium text-muted hover:text-rose hover:underline"
+            className="ml-auto cursor-pointer rounded font-semibold text-muted outline-none hover:text-ink hover:underline focus-visible:ring-2 focus-visible:ring-ai/50"
           >
             Clear
           </button>
-        ) : null}
-        <span className="text-muted">
-          {tickers.length} selected{tickers.length === 0 ? ' — backend default will be used' : ''}
-        </span>
+        ) : (
+          <span className="text-muted">The default stocks will be used.</span>
+        )}
       </div>
-
-      {suggestions.length ? (
-        <div className="flex flex-wrap items-center gap-1">
-          <span className="text-[11px] text-muted">Add:</span>
-          {suggestions.map((ticker) => (
-            <button
-              key={ticker}
-              type="button"
-              disabled={atCapacity}
-              onClick={() => add(ticker)}
-              className="rounded border border-line bg-white px-1.5 py-0.5 font-mono text-[11px] text-muted transition hover:border-teal/40 hover:text-ink disabled:opacity-40"
-            >
-              +{ticker}
-            </button>
-          ))}
-        </div>
-      ) : null}
     </div>
   )
 }

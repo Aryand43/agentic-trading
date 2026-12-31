@@ -3,7 +3,6 @@ import {
   Area,
   CartesianGrid,
   ComposedChart,
-  Legend,
   Line,
   ReferenceLine,
   ResponsiveContainer,
@@ -11,7 +10,7 @@ import {
   XAxis,
   YAxis,
 } from 'recharts'
-import { pct } from '../lib/format'
+import { monthYear, pct, shortDay } from '../lib/format'
 import { MAX_TICKER_SLOTS, OTHER_COLOR, TONE, tickerColors } from '../lib/palette'
 import type { PositionPoint } from '../types/pipeline'
 
@@ -55,9 +54,7 @@ export function ExposureChart({ positions, downsampled }: Props) {
       byDate.set(p.date, row)
     }
 
-    const rows = Array.from(byDate.values()).sort((a, b) =>
-      String(a.date).localeCompare(String(b.date)),
-    )
+    const rows = Array.from(byDate.values()).sort((a, b) => String(a.date).localeCompare(String(b.date)))
     let shorts = false
     for (const row of rows) {
       let net = 0
@@ -84,21 +81,33 @@ export function ExposureChart({ positions, downsampled }: Props) {
   }
 
   return (
-    <div className="min-w-0 space-y-2">
-      <div className="h-64 w-full min-w-0 overflow-hidden sm:h-72">
+    <div className="min-w-0 space-y-3">
+      <ul className="flex flex-wrap gap-x-5 gap-y-1 text-[15px]">
+        {tickers.map((t) => (
+          <li key={t} className="flex items-center gap-2">
+            <span aria-hidden className="size-3 rounded-sm" style={{ background: colors[t] }} />
+            {t}
+          </li>
+        ))}
+        <li className="flex items-center gap-2">
+          <span aria-hidden className="w-5 border-t-2 border-dashed border-muted" />
+          Longs minus shorts
+        </li>
+      </ul>
+      <div className="h-96 w-full min-w-0 overflow-hidden">
         <ResponsiveContainer width="100%" height="100%">
           <ComposedChart data={data} margin={{ top: 8, right: 12, left: 4, bottom: 4 }}>
             <CartesianGrid stroke={TONE.grid} vertical={false} />
             <XAxis
               dataKey="date"
-              tick={{ fontSize: 10, fill: TONE.axis }}
-              minTickGap={48}
+              tick={{ fontSize: 14, fill: TONE.axis }}
+              minTickGap={70}
               axisLine={false}
               tickLine={false}
-              tickFormatter={(v: string) => v.slice(0, 7)}
+              tickFormatter={monthYear}
             />
             <YAxis
-              tick={{ fontSize: 10, fill: TONE.axis }}
+              tick={{ fontSize: 14, fill: TONE.axis }}
               axisLine={false}
               tickLine={false}
               tickFormatter={(v: number) => pct(v, 0)}
@@ -113,8 +122,8 @@ export function ExposureChart({ positions, downsampled }: Props) {
                 )
                 if (!rows.length) return null
                 return (
-                  <div className="max-w-xs rounded-md border border-line bg-white px-3 py-2 text-xs shadow-md">
-                    <p className="font-medium text-ink">{String(label ?? '')}</p>
+                  <div className="max-w-xs rounded-md border border-line bg-white px-3 py-2 text-sm shadow-md">
+                    <p className="font-medium text-ink">{shortDay(String(label ?? ''))}</p>
                     <div className="mt-1 space-y-0.5">
                       {rows.map((p) => (
                         <p key={String(p.dataKey)} className="flex items-center gap-1.5 text-muted">
@@ -123,15 +132,11 @@ export function ExposureChart({ positions, downsampled }: Props) {
                             className="size-2 shrink-0 rounded-full"
                             style={{
                               background:
-                                String(p.dataKey) === 'net'
-                                  ? TONE.neutral
-                                  : colors[String(p.dataKey)],
+                                String(p.dataKey) === 'net' ? TONE.neutral : colors[String(p.dataKey)],
                             }}
                           />
                           <span className="text-ink">{String(p.name)}</span>
-                          <span className="ml-auto font-mono tabular-nums">
-                            {pct(p.value as number)}
-                          </span>
+                          <span className="ml-auto">{pct(p.value as number)}</span>
                         </p>
                       ))}
                     </div>
@@ -139,7 +144,6 @@ export function ExposureChart({ positions, downsampled }: Props) {
                 )
               }}
             />
-            <Legend wrapperStyle={{ fontSize: 12, paddingTop: 8 }} />
             {tickers.map((ticker) => (
               <Area
                 key={ticker}
@@ -160,7 +164,7 @@ export function ExposureChart({ positions, downsampled }: Props) {
             <Line
               type="monotone"
               dataKey="net"
-              name="Net exposure"
+              name="Longs minus shorts"
               stroke={TONE.neutral}
               strokeWidth={1.5}
               strokeDasharray="4 3"
@@ -171,9 +175,7 @@ export function ExposureChart({ positions, downsampled }: Props) {
         </ResponsiveContainer>
       </div>
       {downsampled ? (
-        <p className="font-mono text-[11px] text-muted">
-          Thinned to {data.length} sample dates across the window.
-        </p>
+        <p className="text-sm text-muted">Drawn from {data.length} days spread across the period.</p>
       ) : null}
     </div>
   )

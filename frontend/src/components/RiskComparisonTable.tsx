@@ -1,7 +1,7 @@
 import { useMemo, useState } from 'react'
-import { humanize, num, pct } from '../lib/format'
+import { horizonName, humanize, num, pct } from '../lib/format'
 import type { RiskComparisonRow } from '../types/pipeline'
-import { SegmentedControl, inputClass } from './ui'
+import { SegmentedControl, filterClass } from './ui'
 
 type Props = {
   rows: RiskComparisonRow[]
@@ -66,7 +66,6 @@ export function RiskComparisonTable({ rows, minSampleDays = 120 }: Props) {
     <div className="space-y-3">
       <div className="flex flex-wrap items-center gap-2">
         <SegmentedControl
-          size="sm"
           ariaLabel="Risk type"
           value={riskType}
           onChange={setRiskType}
@@ -84,27 +83,27 @@ export function RiskComparisonTable({ rows, minSampleDays = 120 }: Props) {
         />
         <select
           aria-label="Filter horizon"
-          className={`${inputClass} h-8 w-auto`}
+          className={filterClass}
           value={horizon}
           onChange={(e) => setHorizon(e.target.value)}
         >
-          <option value="">All horizons</option>
+          <option value="">All holding periods</option>
           {horizons.map((h) => (
-            <option key={h} value={h}>{h}</option>
+            <option key={h} value={h}>{horizonName(h)}</option>
           ))}
         </select>
-        <span className="text-xs text-muted">
+        <span className="text-sm text-muted">
           {filtered.length} of {rows.length} rows
           {lowSample ? ` · ${lowSample} on a short sample` : ''}
         </span>
       </div>
 
       <div className="overflow-x-auto">
-        <table className="w-full min-w-[680px] text-left text-sm" data-testid="risk-comparison-table">
+        <table className="w-full min-w-[680px] text-left text-[15px]" data-testid="risk-comparison-table">
           <thead>
-            <tr className="border-b border-line text-[11px] uppercase tracking-wide text-muted">
+            <tr className="border-b border-line text-sm text-muted">
               <th scope="col" className="pb-2 pr-3 font-medium">Method</th>
-              <th scope="col" className="pb-2 pr-3 font-medium">Horizon</th>
+              <th scope="col" className="pb-2 pr-3 font-medium">Held for</th>
               <th scope="col" className="pb-2 pr-3 text-right font-medium">Predicted</th>
               <th scope="col" className="pb-2 pr-3 text-right font-medium">Realized</th>
               <th scope="col" className="pb-2 pr-3 text-right font-medium">Error</th>
@@ -112,38 +111,38 @@ export function RiskComparisonTable({ rows, minSampleDays = 120 }: Props) {
               <th scope="col" className="pb-2 text-right font-medium">Sample</th>
             </tr>
           </thead>
-          <tbody className="font-mono text-[12px] tabular-nums">
+          <tbody className="text-sm">
             {filtered.map((row, i) => {
               const short = row.low_sample || row.n_obs < minSampleDays
               const best = row.error != null && row.error === bestByHorizon.get(row.horizon)
               return (
                 <tr
                   key={`${row.method}-${row.horizon}-${row.confidence ?? 'na'}-${i}`}
-                  className="border-b border-line/70 last:border-0"
+                  className="border-b border-line last:border-0"
                 >
-                  <th scope="row" className="py-2 pr-3 text-left font-sans font-normal text-ink">
+                  <th scope="row" className="py-2 pr-3 text-left font-normal text-ink">
                     {methodLabel(row.method)}
                     {row.confidence != null ? (
                       <span className="ml-1 text-muted">{pct(row.confidence, 0)}</span>
                     ) : null}
                   </th>
-                  <td className="py-2 pr-3">{row.horizon}</td>
+                  <td className="py-2 pr-3">{horizonName(row.horizon)}</td>
                   <td className="py-2 pr-3 text-right">{num(row.predicted_risk, 4)}</td>
                   <td className="py-2 pr-3 text-right">{num(row.realized_risk, 4)}</td>
                   <td className="py-2 pr-3 text-right">
                     <span className="inline-flex items-center gap-1">
                       {num(row.error, 4)}
                       {best ? (
-                        <span className="rounded bg-teal-soft/60 px-1 text-[9px] font-medium text-teal">
+                        <span className="rounded bg-soft px-1 text-sm font-medium text-ai">
                           best
                         </span>
                       ) : null}
                     </span>
                   </td>
                   <td className="py-2 pr-3 text-right">{pct(row.breach_rate)}</td>
-                  <td className={`py-2 text-right ${short ? 'text-rose' : ''}`}>
+                  <td className={`py-2 text-right ${short ? 'text-down' : ''}`}>
                     {row.n_obs || '—'}
-                    {short ? <span className="ml-1 text-[10px] uppercase">low</span> : null}
+                    {short ? <span className="ml-1 text-sm">low</span> : null}
                   </td>
                 </tr>
               )
@@ -151,7 +150,7 @@ export function RiskComparisonTable({ rows, minSampleDays = 120 }: Props) {
           </tbody>
         </table>
       </div>
-      <p className="text-[11px] leading-relaxed text-muted">
+      <p className="text-sm leading-relaxed text-muted">
         Error is mean absolute error against realized moves; lower is better. Breach rate applies to
         VaR only — it should sit near 1 − confidence. Missing values show as dashes, never zeros.
         Rows under {minSampleDays} observations are marked low.

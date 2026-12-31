@@ -6,12 +6,12 @@ import type { StrategyComponent } from '../types/pipeline'
 export function DetailList({ title, rows }: { title: string; rows: [string, ReactNode][] }) {
   return (
     <div>
-      <p className="mb-1.5 text-[10px] font-medium uppercase tracking-wide text-muted">{title}</p>
+      <p className="mb-1.5 text-sm font-medium text-muted">{title}</p>
       <dl className="grid grid-cols-2 gap-x-6 gap-y-1.5 sm:grid-cols-3">
         {rows.map(([label, value]) => (
           <div key={label} className="min-w-0">
-            <dt className="text-[10px] uppercase tracking-wide text-muted">{label}</dt>
-            <dd className="break-words font-mono text-[12px] tabular-nums text-ink">{value}</dd>
+            <dt className="text-sm text-muted">{label}</dt>
+            <dd className="break-words text-sm text-ink">{value}</dd>
           </div>
         ))}
       </dl>
@@ -30,13 +30,13 @@ export function ComponentsTable({
 }) {
   return (
     <div data-testid="signal-components">
-      <p className="mb-1.5 text-[10px] font-medium uppercase tracking-wide text-muted">
+      <p className="mb-1.5 text-sm font-medium text-muted">
         Ensemble constituents{rule ? ` · ${humanize(rule).toLowerCase()}` : ''}
       </p>
       <div className="overflow-x-auto">
-        <table className="w-full min-w-[480px] text-left text-[12px]">
+        <table className="w-full min-w-[480px] text-left text-sm">
           <thead>
-            <tr className="border-b border-line text-[10px] uppercase tracking-wide text-muted">
+            <tr className="border-b border-line text-sm text-muted">
               <th scope="col" className="pb-1 pr-3 font-medium">Strategy</th>
               <th scope="col" className="pb-1 pr-3 text-right font-medium">Weight</th>
               <th scope="col" className="pb-1 pr-3 text-right font-medium">Score</th>
@@ -44,10 +44,10 @@ export function ComponentsTable({
               <th scope="col" className="pb-1 font-medium">Status</th>
             </tr>
           </thead>
-          <tbody className="font-mono tabular-nums">
+          <tbody className="tabular-nums">
             {components.map((c) => (
-              <tr key={c.strategy_id} className="border-b border-line/60 last:border-0">
-                <td className="py-1 pr-3 font-sans text-ink" title={c.strategy_version ?? undefined}>
+              <tr key={c.strategy_id} className="border-b border-line last:border-0">
+                <td className="py-1 pr-3 text-ink" title={c.strategy_version ?? undefined}>
                   {c.strategy_name ?? c.strategy_id}
                 </td>
                 <td className="py-1 pr-3 text-right">{pct(c.weight, 0)}</td>

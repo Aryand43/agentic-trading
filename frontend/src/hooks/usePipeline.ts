@@ -115,16 +115,25 @@ export function useDeskMeta() {
 
   useEffect(() => {
     const controller = new AbortController()
-    fetchMeta(controller.signal)
-      .then((m) => {
-        setMeta(m)
-        setReachable(true)
-      })
-      .catch((err: unknown) => {
-        if (err instanceof Error && err.name === 'AbortError') return
-        setReachable(false)
-      })
-    return () => controller.abort()
+    let retry: number | undefined
+    const load = () => {
+      fetchMeta(controller.signal)
+        .then((m) => {
+          setMeta(m)
+          setReachable(true)
+        })
+        .catch(() => {
+          if (controller.signal.aborted) return
+          setReachable(false)
+          // The backend may still be starting, so keep looking for it.
+          retry = window.setTimeout(load, 3000)
+        })
+    }
+    load()
+    return () => {
+      controller.abort()
+      window.clearTimeout(retry)
+    }
   }, [])
 
   return { meta, reachable }
