@@ -1,90 +1,64 @@
-\# Baseline fee experiment
-
-
+# Baseline fee experiment
 
 Purpose: run random search and rule-tweaking at 0, 10, and 20 bps for comparison with LLM runs.
 
+## Inputs
 
+- Prices: data/locked/close_12p.csv
 
-\## Inputs
+- Period end dates: data/locked/test_periods_12.txt
 
+- Seeds: 0, 1, 2, 3, 4
 
+- Proposal iterations: 20
 
-\- Prices: data/locked/close\_12p.csv
+- Methods: random_search, rule_tweak
 
-\- Period end dates: data/locked/test\_periods\_12.txt
+- Fees: 0, 10, 20 bps
 
-\- Seeds: 0, 1, 2, 3, 4
+- Horizon: 10d
 
-\- Proposal iterations: 20
+- Training sessions: 756
 
-\- Methods: random\_search, rule\_tweak
+- Validation sessions: 126
 
-\- Fees: 0, 10, 20 bps
+- Test sessions: 63
 
-\- Horizon: 10d
-
-\- Training sessions: 756
-
-\- Validation sessions: 126
-
-\- Test sessions: 63
-
-\- Fixed baseline slots: enabled
-
-
+- Fixed baseline slots: enabled
 
 Settings must match the final LLM run manifests.
 
-
-
 Strategies are selected using validation utility. Reported test results belong to the validation winner.
 
-
-
-\## Commands
-
-
+## Commands
 
 Preflight:
 
-
-
-&#x20;   python -m examples.run\_fee\_sweep --prices data/locked/close\_12p.csv --periods data/locked/test\_periods\_12.txt
-
-
+```bash
+python -m examples.run_fee_sweep --prices data/locked/close_12p.csv --periods data/locked/test_periods_12.txt
+```
 
 Smoke test:
 
-
-
-&#x20;   python -m examples.run\_fee\_sweep --prices data/locked/close\_12p.csv --periods data/locked/test\_periods\_12.txt --smoke --execute --out reports/paper/baselines/fee\_sweep\_smoke\_12p
-
-
+```bash
+python -m examples.run_fee_sweep --prices data/locked/close_12p.csv --periods data/locked/test_periods_12.txt --smoke --execute --out reports/paper/baselines/fee_sweep_smoke_12p
+```
 
 Final experiment:
 
+```bash
+python -m examples.run_fee_sweep --prices data/locked/close_12p.csv --periods data/locked/test_periods_12.txt --execute --out reports/paper/baselines/fee_sweep_final_12p
+```
 
-
-&#x20;   python -m examples.run\_fee\_sweep --prices data/locked/close\_12p.csv --periods data/locked/test\_periods\_12.txt --execute --out reports/paper/baselines/fee\_sweep\_final\_12p
-
-
-
-\## Expected results
-
-
+## Expected results
 
 360 summary rows:
 
 2 methods × 5 seeds × 12 periods × 3 fees.
 
-
-
 Use the combined summary.csv and iterations.csv for analysis.
 
 Do not also ingest their per-fee copies.
-
-
 
 Keep smoke-test results out of the paper.
 
